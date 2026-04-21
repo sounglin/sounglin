@@ -1,0 +1,1212 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>출장비 설정 시스템</title>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+    <style>
+        body { margin: 0; padding: 0; background-color: #f4f5f7; font-family: -apple-system, 'Pretendard', sans-serif; -webkit-font-smoothing: antialiased; }
+        * { box-sizing: border-box; }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #ccc; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #bbb; }
+        #root { min-height: 100vh; }
+        input::placeholder, textarea::placeholder { color: #9ca3af; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo, useRef } = React;
+
+        const C = {
+          primary:"#1a3a5c", primaryLight:"#eaf2fb",
+          text:"#1a1a2e", textSub:"#6b7280", textMuted:"#9ca3af",
+          border:"rgba(0,0,0,0.1)", borderLight:"rgba(0,0,0,0.06)",
+          bg:"#f4f5f7", paper:"#ffffff",
+          success:"#166534", successBg:"#dcfce7", successBorder:"#bbf7d0",
+          error:"#991b1b", errorBg:"#fee2e2", errorBorder:"#fecaca",
+          warning:"#92400e", warningBg:"#fef9c3", warningBorder:"#fde68a",
+          font:"-apple-system,'Pretendard',sans-serif", rs:6, rl:10,
+        };
+        const S = {
+          input:{ height:36, padding:"0 10px", borderRadius:C.rs, border:`1px solid ${C.border}`, fontSize:13, fontFamily:C.font, outline:"none", background:C.paper, color:C.text, boxSizing:"border-box" },
+          select:{ height:36, padding:"0 10px", borderRadius:C.rs, border:`1px solid ${C.border}`, fontSize:13, fontFamily:C.font, outline:"none", background:C.paper, color:C.text, cursor:"pointer", boxSizing:"border-box" },
+          btnPrimary:{ height:36, padding:"0 18px", borderRadius:C.rs, border:"none", background:C.primary, color:"#fff", fontSize:13, fontWeight:500, cursor:"pointer", fontFamily:C.font, display:"inline-flex", alignItems:"center", gap:6 },
+          btnOutline:{ height:36, padding:"0 16px", borderRadius:C.rs, border:`1px solid ${C.border}`, background:C.paper, color:C.text, fontSize:13, cursor:"pointer", fontFamily:C.font, display:"inline-flex", alignItems:"center", gap:6 },
+          card:{ background:C.paper, borderRadius:C.rl, border:`1px solid ${C.border}`, overflow:"visible" },
+          th:{ fontSize:12, fontWeight:500, color:C.textSub, padding:"10px 12px", textAlign:"left", background:"#f8f9fb", borderBottom:`1px solid ${C.border}`, whiteSpace:"nowrap", userSelect:"none" },
+          td:{ fontSize:13, color:C.text, padding:"11px 12px", borderBottom:`1px solid rgba(0,0,0,0.05)`, whiteSpace:"nowrap" },
+        };
+
+        const AUTHOR = "유성린";
+        const USAGE_TABS = ["일비","숙박비","교통비","유류비","식비"];
+        const PURPOSE_OPTS = ["전체 적용","일반출장","국내출장","교육출장","경조사"];
+        const GROUP_OPTS   = ["임원","직책자","직원"];
+        const GRADE_OPTS   = ["A급지","B급지","C급지"];
+        const PAY_OPTS     = ["정액","실비","실비(제한)","미지급"];
+        const CURRENCY_OPTS= ["KRW","USD"];
+        const OPTION_OPTS  = ["출장기간 전체","출장기간 -1(출발일)","출장기간 -1(도착일)","1회(고정)","2회(시작일, 종료일)","출장기간 -N일"];
+        const FIELD_LABELS = { type:"유형", usage:"용도", purpose:"출장목적", div:"구분", group:"사용자그룹", grade:"급지", payType:"지급구분", paySubType:"지급유형", currency:"통화", amount:"기준금액", condition:"지급조건", option:"지급옵션", useCalc:"계산식" };
+
+        const TRANSPORT_TYPES = ["항공","열차","고속버스","선박","렌트카","택시","기타"];
+        const TRANSPORT_GRADE_MAP = {
+          "항공": ["일반석","비즈니스석"],
+          "열차": ["일반실","특실"],
+          "고속버스": ["고속","우등","프리미엄"],
+        };
+
+        function emptyRowForm(){ return { type:"국내", usage:"일비", purpose:"전체 적용", div:"-", group:"임원", grade:"A급지", payType:"정액", paySubType:"기본지급", currency:"KRW", amount:"", firstDay:"", lastDay:"", option:"출장기간 전체", useCalc:true, transportType:"", payBasis:"금액", transportGrade:"", useRegAmt:false, memo:"" }; }
+
+        function makeConditionStr(form) {
+          if(form.payType !== "정액" || form.paySubType !== "차등지급") return "-";
+          const parts = [];
+          if(form.firstDay) parts.push(`첫째날 ${form.firstDay}`);
+          if(form.lastDay)  parts.push(`마지막날 ${form.lastDay}`);
+          return parts.length ? parts.join(" / ") : "-";
+        }
+
+        // ── 공통 UI ───────────────────────────────────────────────
+        function Badge({ children, color="blue" }) {
+          const map = { blue:{bg:"#e0f2fe",c:"#0369a1"}, yellow:{bg:"#fef9c3",c:"#92400e"}, green:{bg:C.successBg,c:C.success}, red:{bg:C.errorBg,c:C.error}, gray:{bg:"#f3f4f6",c:"#374151"}, orange:{bg:"#fff7ed",c:"#c2410c"}, navy:{bg:C.primaryLight,c:C.primary} };
+          const s = map[color]||map.blue;
+          return <span style={{ display:"inline-flex", alignItems:"center", height:20, padding:"0 7px", borderRadius:3, fontSize:11, fontWeight:500, background:s.bg, color:s.c, whiteSpace:"nowrap" }}>{children}</span>;
+        }
+        function Radio({ checked, onClick, label }) {
+          return (
+            <label onClick={onClick} style={{ display:"flex", alignItems:"center", gap:7, cursor:"pointer", fontSize:13 }}>
+              <div style={{ width:16,height:16,borderRadius:"50%",border:`2px solid ${checked?C.primary:C.border}`,background:checked?C.primary:"transparent",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0 }}>
+                {checked&&<div style={{ width:6,height:6,borderRadius:"50%",background:"#fff" }}/>}
+              </div>
+              {label}
+            </label>
+          );
+        }
+        function Toggle({ on, onChange }) {
+          return (
+            <div onClick={onChange} style={{ width:40,height:22,borderRadius:11,background:on?C.primary:"#d1d5db",cursor:"pointer",display:"flex",alignItems:"center",padding:"0 3px",justifyContent:on?"flex-end":"flex-start",transition:"all .15s",flexShrink:0 }}>
+              <div style={{ width:16,height:16,borderRadius:"50%",background:"#fff" }}/>
+            </div>
+          );
+        }
+        function FloatingBar({ count, onDelete, onClear }) {
+          if(!count) return null;
+          return (
+            <div style={{ position:"fixed",bottom:32,left:"50%",transform:"translateX(-50%)",zIndex:800,background:C.primary,borderRadius:40,padding:"10px 20px",display:"flex",alignItems:"center",gap:16,boxShadow:"0 4px 24px rgba(0,0,0,0.18)" }}>
+              <span style={{ fontSize:13,fontWeight:500,color:"#fff" }}>{count}개 선택됨</span>
+              <div style={{ width:1,height:18,background:"rgba(255,255,255,0.3)" }}/>
+              <button onClick={onDelete} style={{ height:30,padding:"0 14px",borderRadius:20,border:"none",background:"#e24b4a",color:"#fff",fontSize:12,fontWeight:500,cursor:"pointer",fontFamily:C.font,display:"inline-flex",alignItems:"center",gap:5 }}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>삭제
+              </button>
+              <button onClick={onClear} style={{ height:30,padding:"0 12px",borderRadius:20,border:"1px solid rgba(255,255,255,0.4)",background:"transparent",color:"rgba(255,255,255,0.8)",fontSize:12,cursor:"pointer",fontFamily:C.font }}>취소</button>
+            </div>
+          );
+        }
+
+        // ── 날짜 피커 ────────────────────────────────────────────
+        function DatePicker({ value, onChange, placeholder="날짜 선택" }) {
+          const [open, setOpen] = useState(false);
+          const parsed = value ? value.split("-") : [];
+          const [vy, setVy] = useState(parsed[0]?Number(parsed[0]):2026);
+          const [vm, setVm] = useState(parsed[1]?Number(parsed[1])-1:3);
+          const dim = new Date(vy,vm+1,0).getDate();
+          const fd  = new Date(vy,vm,1).getDay();
+          const MN  = ["1월","2월","3월","4월","5월","6월","7월","8월","9월","10월","11월","12월"];
+          function sel(d){ onChange(`${vy}-${String(vm+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`); setOpen(false); }
+          const sd = value&&value.startsWith(`${vy}-${String(vm+1).padStart(2,"0")}`)?Number(value.split("-")[2]):null;
+          return (
+            <div style={{ position:"relative", flex:1 }}>
+              <div onClick={()=>setOpen(p=>!p)} style={{ ...S.input,display:"flex",alignItems:"center",justifyContent:"space-between",cursor:"pointer",color:value?C.text:C.textMuted }}>
+                <span>{value||placeholder}</span>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="18" rx="2" stroke={C.textSub} strokeWidth="1.5"/><path d="M16 2v4M8 2v4M3 10h18" stroke={C.textSub} strokeWidth="1.5" strokeLinecap="round"/></svg>
+              </div>
+              {open&&(
+                <div style={{ position:"absolute",top:42,left:0,background:C.paper,border:`1px solid ${C.border}`,borderRadius:C.rl,boxShadow:"0 4px 20px rgba(0,0,0,0.15)",zIndex:500,padding:"12px",width:240 }}>
+                  <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:8 }}>
+                    <button onClick={()=>{ if(vm===0){setVm(11);setVy(y=>y-1);}else setVm(m=>m-1); }} style={{ border:"none",background:"none",cursor:"pointer",fontSize:16,color:C.textSub,padding:"0 6px" }}>‹</button>
+                    <span style={{ fontSize:13,fontWeight:500 }}>{vy}년 {MN[vm]}</span>
+                    <button onClick={()=>{ if(vm===11){setVm(0);setVy(y=>y+1);}else setVm(m=>m+1); }} style={{ border:"none",background:"none",cursor:"pointer",fontSize:16,color:C.textSub,padding:"0 6px" }}>›</button>
+                  </div>
+                  <div style={{ display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:2,textAlign:"center" }}>
+                    {["일","월","화","수","목","금","토"].map(d=><div key={d} style={{ fontSize:11,color:C.textMuted,padding:"4px 0" }}>{d}</div>)}
+                    {Array.from({length:fd}).map((_,i)=><div key={`e${i}`}/>)}
+                    {Array.from({length:dim}).map((_,i)=>{ const d=i+1,is=d===sd; return <div key={d} onClick={()=>sel(d)} style={{ padding:"5px 2px",borderRadius:4,fontSize:12,cursor:"pointer",background:is?C.primary:"none",color:is?"#fff":C.text,fontWeight:is?500:400 }}>{d}</div>; })}
+                  </div>
+                  <div style={{ textAlign:"right",marginTop:6 }}><button onClick={()=>setOpen(false)} style={{ border:"none",background:"none",fontSize:12,color:C.textSub,cursor:"pointer" }}>닫기</button></div>
+                </div>
+              )}
+            </div>
+          );
+        }
+
+        // ── SearchPopup ───────────────────────────────────────────
+        function SearchPopup({ title, items, selected, onConfirm, onClose, multi=true }) {
+          const [q,setQ]=useState(""); const [sel,setSel]=useState([...selected]);
+          const filtered=items.filter(d=>d.includes(q));
+          function toggle(v){ multi?setSel(p=>p.includes(v)?p.filter(x=>x!==v):[...p,v]):setSel([v]); }
+          return (
+            <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:3000 }} onClick={onClose}>
+              <div style={{ background:C.paper,borderRadius:C.rl,width:360,boxShadow:"0 8px 32px rgba(0,0,0,0.15)",overflow:"hidden" }} onClick={e=>e.stopPropagation()}>
+                <div style={{ padding:"16px 18px",borderBottom:`1px solid ${C.border}`,display:"flex",justifyContent:"space-between",alignItems:"center" }}>
+                  <span style={{ fontSize:14,fontWeight:500 }}>{title} 선택</span>
+                  <button onClick={onClose} style={{ background:"none",border:"none",fontSize:18,color:C.textSub,cursor:"pointer" }}>×</button>
+                </div>
+                <div style={{ padding:"10px 18px 6px" }}><input value={q} onChange={e=>setQ(e.target.value)} placeholder="검색" style={{ ...S.input,width:"100%" }}/></div>
+                <div style={{ maxHeight:200,overflowY:"auto",margin:"0 18px",border:`1px solid ${C.border}`,borderRadius:C.rs }}>
+                  {filtered.map(d=>{ const on=sel.includes(d); return (
+                    <div key={d} onClick={()=>toggle(d)} style={{ padding:"9px 12px",fontSize:13,cursor:"pointer",display:"flex",alignItems:"center",gap:8,borderBottom:`1px solid rgba(0,0,0,0.05)`,background:on?C.primaryLight:"transparent",color:on?C.primary:C.text }}>
+                      <div style={{ width:14,height:14,borderRadius:multi?3:"50%",border:`2px solid ${on?C.primary:C.border}`,background:on?C.primary:"transparent",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0 }}>
+                        {on&&(multi?<svg width="8" height="6" viewBox="0 0 9 7" fill="none"><path d="M1 3.5l2.5 2.5 5-5" stroke="#fff" strokeWidth="1.5" strokeLinecap="round"/></svg>:<div style={{ width:5,height:5,borderRadius:"50%",background:"#fff" }}/>)}
+                      </div>
+                      <span style={{ fontWeight:on?500:400 }}>{d}</span>
+                    </div>
+                  ); })}
+                </div>
+                <div style={{ padding:"12px 18px",borderTop:`1px solid ${C.border}`,display:"flex",justifyContent:"flex-end",gap:8,marginTop:8 }}>
+                  <button onClick={onClose} style={S.btnOutline}>취소</button>
+                  <button onClick={()=>onConfirm(sel)} style={S.btnPrimary}>확인</button>
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        // ── 행 추가/수정 모달 ─────────────────────────────────────
+        function RowModal({ initial, activeTab, onConfirm, onSaveAndContinue, onClose }) {
+          const [f, setF] = useState(initial ? {...initial} : {...emptyRowForm(), usage: activeTab});
+          const up = (k,v) => setF(p=>({...p,[k]:v}));
+          const isJeongaek = f.payType === "정액";
+          const isDiff = f.paySubType === "차등지급";
+          const condPreview = makeConditionStr(f);
+          const isTransport = f.usage === "교통비";
+          const isPayBasisGrade = f.payBasis === "등급";
+
+          function Tooltip({ text }) {
+            const [show, setShow] = useState(false);
+            return (
+              <span style={{ position:"relative",display:"inline-flex",alignItems:"center" }}>
+                <span onMouseEnter={()=>setShow(true)} onMouseLeave={()=>setShow(false)} style={{ cursor:"help",display:"inline-flex",alignItems:"center",justifyContent:"center",width:16,height:16,borderRadius:"50%",background:C.primaryLight,color:C.primary,fontSize:10,fontWeight:600 }}>?</span>
+                {show&&<div style={{ position:"absolute",left:22,top:-4,background:"#1a1a2e",color:"#fff",fontSize:11,padding:"8px 12px",borderRadius:C.rs,width:280,zIndex:600,lineHeight:1.7,boxShadow:"0 4px 16px rgba(0,0,0,0.25)",whiteSpace:"pre-line" }}>{text}</div>}
+              </span>
+            );
+          }
+
+          function LabelRow({ label, children, required, tooltip }) {
+            return (
+              <div style={{ display:"grid", gridTemplateColumns:"110px 1fr", gap:12, alignItems:"start" }}>
+                <span style={{ fontSize:13,color:C.textSub,paddingTop:10,display:"flex",alignItems:"center",gap:4 }}>{label}{required&&<span style={{ color:"#e24b4a" }}> *</span>}{tooltip&&<Tooltip text={tooltip}/>}</span>
+                <div>{children}</div>
+              </div>
+            );
+          }
+
+          return (
+            <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000 }} onClick={onClose}>
+              <div style={{ background:C.paper,borderRadius:C.rl,width:560,maxHeight:"88vh",overflow:"hidden",display:"flex",flexDirection:"column",boxShadow:"0 8px 40px rgba(0,0,0,0.18)" }} onClick={e=>e.stopPropagation()}>
+                <div style={{ padding:"16px 20px",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",justifyContent:"space-between",flexShrink:0 }}>
+                  <span style={{ fontSize:15,fontWeight:500 }}>{initial?"항목 수정":"항목 추가"}</span>
+                  <button onClick={onClose} style={{ background:"none",border:"none",fontSize:20,color:C.textSub,cursor:"pointer",lineHeight:1 }}>×</button>
+                </div>
+                <div style={{ flex:1,overflowY:"auto",padding:"18px 20px",display:"flex",flexDirection:"column",gap:12 }}>
+                  <LabelRow label="유형" required>
+                    <div style={{ display:"flex",gap:8 }}>
+                      {["국내","해외"].map(o=>(
+                        <div key={o} onClick={()=>up("type",o)} style={{ height:32,padding:"0 14px",borderRadius:20,fontSize:12,cursor:"pointer",border:`1.5px solid ${f.type===o?C.primary:C.border}`,background:f.type===o?C.primaryLight:C.paper,color:f.type===o?C.primary:C.textSub,display:"inline-flex",alignItems:"center",userSelect:"none" }}>{o}</div>
+                      ))}
+                    </div>
+                  </LabelRow>
+                  <LabelRow label="용도" required>
+                    <select value={f.usage} onChange={e=>up("usage",e.target.value)} style={{...S.select,width:"100%"}}>
+                      {USAGE_TABS.map(o=><option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </LabelRow>
+                  <LabelRow label="출장목적">
+                    <select value={f.purpose} onChange={e=>up("purpose",e.target.value)} style={{ ...S.select,width:"100%" }}>
+                      {PURPOSE_OPTS.map(o=><option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </LabelRow>
+                  <LabelRow label="구분">
+                    <select value={f.div} onChange={e=>up("div",e.target.value)} style={{ ...S.select,width:"100%" }}>
+                      {["-","국내","해외"].map(o=><option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </LabelRow>
+                  <LabelRow label="사용자그룹">
+                    <select value={f.group} onChange={e=>up("group",e.target.value)} style={{ ...S.select,width:"100%" }}>
+                      {GROUP_OPTS.map(o=><option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </LabelRow>
+                  <LabelRow label="급지">
+                    <select value={f.grade} onChange={e=>up("grade",e.target.value)} style={{ ...S.select,width:"100%" }}>
+                      {GRADE_OPTS.map(o=><option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </LabelRow>
+
+                  {isTransport&&(<>
+                    <div style={{ borderTop:`1px solid ${C.border}`,margin:"2px 0" }}/>
+                    <LabelRow label="교통 구분">
+                      <select value={f.transportType||""} onChange={e=>{up("transportType",e.target.value);up("transportGrade","");}} style={{ ...S.select,width:"100%",color:f.transportType?C.text:C.textMuted }}>
+                        <option value="" disabled>선택하세요</option>
+                        {TRANSPORT_TYPES.map(o=><option key={o} value={o}>{o}</option>)}
+                      </select>
+                    </LabelRow>
+                    <LabelRow label="지급기준선택">
+                      <div style={{ display:"flex",gap:20 }}>
+                        <Radio checked={f.payBasis==="금액"||!f.payBasis} onClick={()=>up("payBasis","금액")} label="금액"/>
+                        <Radio checked={f.payBasis==="등급"} onClick={()=>up("payBasis","등급")} label="등급"/>
+                      </div>
+                    </LabelRow>
+                    {isPayBasisGrade&&TRANSPORT_GRADE_MAP[f.transportType]&&(
+                      <LabelRow label="등급 선택">
+                        <select value={f.transportGrade||""} onChange={e=>up("transportGrade",e.target.value)} style={{ ...S.select,width:"100%",color:f.transportGrade?C.text:C.textMuted }}>
+                          <option value="" disabled>선택하세요</option>
+                          {TRANSPORT_GRADE_MAP[f.transportType].map(o=><option key={o} value={o}>{o}</option>)}
+                        </select>
+                      </LabelRow>
+                    )}
+                    {isPayBasisGrade&&TRANSPORT_GRADE_MAP[f.transportType]&&(
+                    <LabelRow label="규정금액 사용" tooltip={`규정금액 API 사용시 아래 조건에 맞춰 금액 산출이 이루어집니다.\n\n· 숙박: 설정한 급지별 요금\n· 교통: 이용일자/노선에 맞춰 공공 데이터 API 조회 시 출장 규정에 맞는 가장 비싼 요금`}>
+                      <div style={{ display:"flex",alignItems:"center",gap:10 }}>
+                        <Toggle on={!!f.useRegAmt} onChange={()=>up("useRegAmt",!f.useRegAmt)}/>
+                        <span style={{ fontSize:13 }}>{f.useRegAmt?"사용":"미사용"}</span>
+                      </div>
+                    </LabelRow>
+                    )}
+                  </>)}
+
+                  <div style={{ borderTop:`1px solid ${C.border}`,margin:"2px 0" }}/>
+
+                  {!(isTransport&&isPayBasisGrade)&&(<>
+                  <LabelRow label="지급구분">
+                    <div style={{ display:"flex",gap:8,flexWrap:"wrap" }}>
+                      {PAY_OPTS.map(o=>(
+                        <div key={o} onClick={()=>up("payType",o)} style={{ height:32,padding:"0 14px",borderRadius:20,fontSize:12,cursor:"pointer",border:`1.5px solid ${f.payType===o?C.primary:C.border}`,background:f.payType===o?C.primaryLight:C.paper,color:f.payType===o?C.primary:C.textSub,display:"inline-flex",alignItems:"center",userSelect:"none" }}>{o}</div>
+                      ))}
+                    </div>
+                  </LabelRow>
+                  {isJeongaek&&(
+                    <LabelRow label="지급유형">
+                      <div style={{ display:"flex",gap:20 }}>
+                        <Radio checked={f.paySubType==="기본지급"} onClick={()=>up("paySubType","기본지급")} label="기본지급"/>
+                        <Radio checked={f.paySubType==="차등지급"} onClick={()=>up("paySubType","차등지급")} label="차등지급"/>
+                      </div>
+                    </LabelRow>
+                  )}
+                  <LabelRow label="통화 / 기준금액">
+                    <div style={{ display:"flex",gap:8 }}>
+                      <select value={f.currency} onChange={e=>up("currency",e.target.value)} style={{ ...S.select,width:90 }}>
+                        {CURRENCY_OPTS.map(o=><option key={o} value={o}>{o}</option>)}
+                      </select>
+                      <input type="text" value={f.amount} onChange={e=>up("amount",e.target.value)} placeholder="예: 50,000" style={{ ...S.input,flex:1 }}/>
+                    </div>
+                  </LabelRow>
+                  {isJeongaek&&isDiff&&(
+                    <LabelRow label="차등 조건">
+                      <div style={{ display:"flex",flexDirection:"column",gap:10,background:C.bg,borderRadius:C.rs,padding:"14px",border:`1px solid ${C.border}` }}>
+                        {[{label:"첫째날",key:"firstDay",ph:"예: +5,000"},{label:"마지막날",key:"lastDay",ph:"예: -5,000"}].map(row=>(
+                          <div key={row.key} style={{ display:"grid",gridTemplateColumns:"72px 1fr",gap:10,alignItems:"center" }}>
+                            <span style={{ fontSize:13,color:C.textSub }}>{row.label}</span>
+                            <input type="text" value={f[row.key]} onChange={e=>up(row.key,e.target.value)} placeholder={row.ph} style={{ ...S.input,width:"100%" }}/>
+                          </div>
+                        ))}
+                        {(f.firstDay||f.lastDay)&&(
+                          <div style={{ fontSize:12,color:C.primary,background:C.primaryLight,borderRadius:C.rs,padding:"6px 10px" }}>
+                            지급조건 미리보기: {condPreview}
+                          </div>
+                        )}
+                      </div>
+                    </LabelRow>
+                  )}
+                  <LabelRow label="지급옵션">
+                    <select value={f.option} onChange={e=>up("option",e.target.value)} style={{ ...S.select,width:"100%" }}>
+                      {OPTION_OPTS.map(o=><option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </LabelRow>
+                  <LabelRow label="계산식">
+                    <div style={{ display:"flex",alignItems:"center",gap:10 }}>
+                      <Toggle on={f.useCalc} onChange={()=>up("useCalc",!f.useCalc)}/>
+                      <span style={{ fontSize:13 }}>{f.useCalc?"사용":"미사용"}</span>
+                    </div>
+                  </LabelRow>
+                  </>)}
+
+                  {isTransport&&(
+                    <LabelRow label="비고">
+                      <textarea value={f.memo||""} onChange={e=>up("memo",e.target.value)} placeholder="비고" style={{ ...S.input,height:72,padding:"8px 10px",resize:"vertical",lineHeight:1.5 }}/>
+                    </LabelRow>
+                  )}
+                </div>
+                <div style={{ padding:"14px 20px",borderTop:`1px solid ${C.border}`,display:"flex",gap:8,justifyContent:"flex-end",flexShrink:0 }}>
+                  <button onClick={onClose} style={S.btnOutline}>취소</button>
+                  {!initial&&(
+                    <button onClick={()=>{ onSaveAndContinue({...f,condition:condPreview}); setF({...emptyRowForm(),usage:activeTab}); }}
+                      style={{ ...S.btnOutline,color:C.primary,border:`1px solid ${C.primary}`,background:C.primaryLight }}>
+                      저장 후 계속
+                    </button>
+                  )}
+                  <button onClick={()=>onConfirm({...f,condition:condPreview})} style={S.btnPrimary}>{initial?"저장":"등록"}</button>
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        // ── 이력관리 팝업 ─────────────────────────────────────────
+        function HistoryModal({ history, onClose }) {
+          const [page, setPage] = useState(1);
+          const [q, setQ] = useState("");
+          const pageSize = 10;
+
+          const filtered = history.filter(h => {
+            if(!q) return true;
+            const s = q.toLowerCase();
+            return (
+              h.changedBy.toLowerCase().includes(s) ||
+              (h.usage||"").toLowerCase().includes(s) ||
+              h.changes.some(c =>
+                String(c.before||"").toLowerCase().includes(s) ||
+                String(c.after||"").toLowerCase().includes(s) ||
+                (FIELD_LABELS[c.field]||c.field).toLowerCase().includes(s)
+              )
+            );
+          });
+
+          const total = filtered.length;
+          const totalPages = Math.max(1, Math.ceil(total/pageSize));
+          const paged = filtered.slice((page-1)*pageSize, page*pageSize);
+
+          const flatRows = [];
+          paged.forEach(h => {
+            const rows = h.changes&&h.changes.length>0 ? h.changes : [{field:"신규등록",before:null,after:null}];
+            rows.forEach((ch,ci) => flatRows.push({ h, ch, isFirst:ci===0, rowCount:rows.length }));
+          });
+
+          return (
+            <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.45)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:2000 }} onClick={onClose}>
+              <div style={{ background:C.paper,borderRadius:C.rl,width:720,maxHeight:"85vh",overflow:"hidden",display:"flex",flexDirection:"column",boxShadow:"0 8px 40px rgba(0,0,0,0.18)" }} onClick={e=>e.stopPropagation()}>
+                <div style={{ padding:"16px 20px",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",justifyContent:"space-between",flexShrink:0 }}>
+                  <div>
+                    <div style={{ fontSize:15,fontWeight:500 }}>규정 이력 관리</div>
+                    <div style={{ fontSize:12,color:C.textSub,marginTop:2 }}>총 {total}건 (전체 {history.length}건)</div>
+                  </div>
+                  <button onClick={onClose} style={{ background:"none",border:"none",fontSize:20,color:C.textSub,cursor:"pointer" }}>×</button>
+                </div>
+                <div style={{ padding:"12px 20px",borderBottom:`1px solid ${C.border}`,flexShrink:0,background:"#f8f9fb" }}>
+                  <div style={{ position:"relative" }}>
+                    <svg style={{ position:"absolute",left:10,top:"50%",transform:"translateY(-50%)",pointerEvents:"none" }} width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke={C.textMuted} strokeWidth="1.5"/><path d="M16.5 16.5l3.5 3.5" stroke={C.textMuted} strokeWidth="1.5" strokeLinecap="round"/></svg>
+                    <input value={q} onChange={e=>{setQ(e.target.value);setPage(1);}} placeholder="변경자, 용도, 출장목적, 금액 등으로 검색" style={{ ...S.input,width:"100%",paddingLeft:30 }}/>
+                  </div>
+                </div>
+                <div style={{ display:"grid",gridTemplateColumns:"140px 72px 72px 110px 1fr",flexShrink:0 }}>
+                  {["변경일자","변경자","용도","항목","수정사항"].map(h=>(
+                    <div key={h} style={{ ...S.th,padding:"8px 12px" }}>{h}</div>
+                  ))}
+                </div>
+                <div style={{ flex:1,overflowY:"auto" }}>
+                  {flatRows.length===0?(
+                    <div style={{ textAlign:"center",padding:"40px 0",color:C.textMuted,fontSize:13 }}>이력이 없습니다.</div>
+                  ):flatRows.map(({h,ch,isFirst},ri)=>(
+                    <div key={`${h.id}-${ri}`} style={{ display:"grid",gridTemplateColumns:"140px 72px 72px 110px 1fr",borderBottom:`1px solid rgba(0,0,0,0.04)`,background:ri%2===0?C.paper:"#fafbfc" }}>
+                      <div style={{ ...S.td,fontSize:11,color:C.textSub }}>{isFirst?h.changedAt:""}</div>
+                      <div style={{ ...S.td,fontSize:12 }}>{isFirst?h.changedBy:""}</div>
+                      <div style={{ ...S.td,fontSize:12 }}>{isFirst?(h.usage||"-"):""}</div>
+                      <div style={{ ...S.td,fontSize:12,color:C.textSub }}>
+                        {ch.field==="신규등록"?<span style={{ color:C.success,fontWeight:500 }}>신규 등록</span>:(FIELD_LABELS[ch.field]||ch.field)}
+                      </div>
+                      <div style={{ ...S.td,fontSize:12 }}>
+                        {ch.field==="신규등록"?(
+                          <span style={{ color:C.success }}>새 항목이 등록되었습니다.</span>
+                        ):(
+                          <span style={{ display:"flex",alignItems:"center",gap:6,flexWrap:"wrap" }}>
+                            <span style={{ background:C.errorBg,color:C.error,padding:"1px 7px",borderRadius:3,fontSize:11 }}>
+                              {ch.before===true?"사용":ch.before===false?"미사용":String(ch.before||"-")}
+                            </span>
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M5 12h14M13 6l6 6-6 6" stroke={C.textMuted} strokeWidth="1.5" strokeLinecap="round"/></svg>
+                            <span style={{ background:C.successBg,color:C.success,padding:"1px 7px",borderRadius:3,fontSize:11 }}>
+                              {ch.after===true?"사용":ch.after===false?"미사용":String(ch.after||"-")}
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div style={{ flexShrink:0 }}>
+                  <div style={{ height:4,background:"#e5e7eb" }}>
+                    <div style={{ height:"100%",width:`${total===0?0:Math.min(page*pageSize,total)/total*100}%`,background:"#9ca3af",transition:"width .3s" }}/>
+                  </div>
+                  <div style={{ padding:"10px 20px",borderTop:`1px solid ${C.border}`,display:"flex",alignItems:"center" }}>
+                    <span style={{ fontSize:12,color:C.textSub }}>{total}건 중 {total===0?0:Math.min((page-1)*pageSize+1,total)}–{Math.min(page*pageSize,total)}</span>
+                    <div style={{ flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:4 }}>
+                      {[{ic:"«",fn:()=>setPage(1),d:page===1},{ic:"‹",fn:()=>setPage(p=>Math.max(1,p-1)),d:page===1}].map((b,i)=>(
+                        <button key={i} onClick={b.fn} disabled={b.d} style={{ width:26,height:26,border:"none",background:"none",cursor:b.d?"default":"pointer",opacity:b.d?0.3:0.7,fontSize:13 }}>{b.ic}</button>
+                      ))}
+                      {Array.from({length:totalPages},(_,i)=>i+1).filter(p=>Math.abs(p-page)<=2).map(p=>(
+                        <button key={p} onClick={()=>setPage(p)} style={{ width:28,height:28,borderRadius:"50%",border:"none",background:p===page?C.primary:"none",color:p===page?"#fff":C.textSub,fontSize:12,cursor:"pointer" }}>{p}</button>
+                      ))}
+                      {[{ic:"›",fn:()=>setPage(p=>Math.min(totalPages,p+1)),d:page===totalPages},{ic:"»",fn:()=>setPage(totalPages),d:page===totalPages}].map((b,i)=>(
+                        <button key={i} onClick={b.fn} disabled={b.d} style={{ width:26,height:26,border:"none",background:"none",cursor:b.d?"default":"pointer",opacity:b.d?0.3:0.7,fontSize:13 }}>{b.ic}</button>
+                      ))}
+                    </div>
+                    <span style={{ fontSize:12,color:C.textSub }}>{page} / {totalPages}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        // ── GNB / Footer ─────────────────────────────────────────
+        function GNB() {
+          return (
+            <div style={{ background:C.paper,borderBottom:`1px solid ${C.border}`,height:52,display:"flex",alignItems:"center",padding:"0 28px",gap:8,fontSize:13,color:C.textSub }}>
+              <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><rect x="1" y="1" width="8" height="8" rx="1.5" fill={C.primary}/><rect x="11" y="1" width="8" height="8" rx="1.5" fill={C.primary} opacity=".4"/><rect x="1" y="11" width="8" height="8" rx="1.5" fill={C.primary} opacity=".4"/><rect x="11" y="11" width="8" height="8" rx="1.5" fill={C.primary} opacity=".2"/></svg>
+              Home <span style={{ color:C.border }}>/</span> 규정 설정 <span style={{ color:C.border }}>/</span> 출장 규정 <span style={{ color:C.border }}>/</span>
+              <span style={{ color:C.text,fontWeight:500 }}>출장비 설정</span>
+              <div style={{ flex:1 }}/>
+              <span style={{ color:C.text }}>유성린 · DemoCorp01 / 영업1팀</span>
+            </div>
+          );
+        }
+        function Footer() {
+          return (
+            <div style={{ borderTop:`1px solid ${C.border}`,padding:"14px 28px",display:"flex",alignItems:"center",justifyContent:"space-between",fontSize:12,color:C.textMuted,marginTop:32 }}>
+              <div style={{ display:"flex",gap:16 }}>이용약관 <span style={{ color:C.border }}>|</span> <span style={{ fontWeight:500,color:C.text }}>개인정보처리방침</span> <span style={{ color:C.border }}>|</span> 시스템 공지</div>
+              <span>Copyright © bizplay All rights reserved.</span>
+            </div>
+          );
+        }
+
+        // ══════════════════════════════════════════════════════════
+        // 목록 화면
+        // ══════════════════════════════════════════════════════════
+        function ListPage({ regs, onNew, onOpen }) {
+          const [search, setSearch] = useState("");
+          const [checked, setChecked] = useState([]);
+          const [dragIdx, setDragIdx] = useState(null);
+          const [localRegs, setLocalRegs] = useState(regs);
+
+          useEffect(()=>setLocalRegs(regs),[regs]);
+
+          const filtered = localRegs.filter(r=>!search||(r.nameKo||"").includes(search)||(r.nameEn||"").includes(search));
+          const allChecked = filtered.length>0&&filtered.every(r=>checked.includes(r.id));
+          function toggleOne(id){ setChecked(p=>p.includes(id)?p.filter(x=>x!==id):[...p,id]); }
+          function toggleAll(){ allChecked?setChecked([]):setChecked(filtered.map(r=>r.id)); }
+          function deleteChecked(){ setLocalRegs(p=>p.filter(r=>!checked.includes(r.id))); setChecked([]); }
+          function onDrop(i){ if(dragIdx===null||dragIdx===i)return; setLocalRegs(p=>{const n=[...p];const[m]=n.splice(dragIdx,1);n.splice(i,0,m);return n;}); setDragIdx(null); }
+
+          return (
+            <div style={{ minHeight:"100vh",background:C.bg,fontFamily:C.font }}>
+              <GNB/>
+              <div style={{ maxWidth:1320,margin:"0 auto",padding:"24px 28px" }}>
+                <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:20 }}>
+                  <h1 style={{ margin:0,fontSize:20,fontWeight:500 }}>출장비 설정</h1>
+                  <button onClick={onNew} style={{ ...S.btnPrimary,height:38,padding:"0 20px",fontSize:14 }}>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="#fff" strokeWidth="2" strokeLinecap="round"/></svg>규정 등록
+                  </button>
+                </div>
+                <div style={S.card}>
+                  <div style={{ padding:"14px 20px",borderBottom:`1px solid ${C.border}` }}>
+                    <div style={{ position:"relative" }}>
+                      <svg style={{ position:"absolute",left:12,top:"50%",transform:"translateY(-50%)",pointerEvents:"none" }} width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke={C.textMuted} strokeWidth="1.5"/><path d="M16.5 16.5l3.5 3.5" stroke={C.textMuted} strokeWidth="1.5" strokeLinecap="round"/></svg>
+                      <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="출장비 규정(한국어), 출장비 규정(영어), 사용여부" style={{ ...S.input,width:"100%",paddingLeft:36,height:40 }}/>
+                    </div>
+                  </div>
+                  <table style={{ width:"100%",borderCollapse:"collapse" }}>
+                    <thead>
+                      <tr>
+                        <th style={{ ...S.th,width:28 }}/>
+                        <th style={{ ...S.th,width:36 }}><input type="checkbox" checked={allChecked} onChange={toggleAll} style={{ width:14,height:14 }}/></th>
+                        {["출장비 규정(한국어)","출장비 규정(영어)","적용시작일","적용종료일","등록일","작성자","상태"].map(h=><th key={h} style={S.th}>{h}</th>)}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filtered.length===0?(
+                        <tr><td colSpan={9} style={{ ...S.td,textAlign:"center",color:C.textMuted,padding:"48px 0" }}>등록된 규정이 없습니다.</td></tr>
+                      ):filtered.map((r,i)=>{
+                        const isDrag=dragIdx===i;
+                        return(
+                          <tr key={r.id} draggable onDragStart={()=>setDragIdx(i)} onDragOver={e=>e.preventDefault()} onDrop={()=>onDrop(i)} onDragEnd={()=>setDragIdx(null)}
+                            style={{ background:isDrag?"#dbeafe":checked.includes(r.id)?"#eef4fb":i%2===0?C.paper:"#fafbfc",opacity:isDrag?0.5:1 }}>
+                            <td style={{ ...S.td,padding:"8px 6px",textAlign:"center",cursor:"grab" }}>
+                              <svg width="10" height="14" viewBox="0 0 10 14" fill="none"><circle cx="2.5" cy="2.5" r="1.5" fill={C.textMuted}/><circle cx="7.5" cy="2.5" r="1.5" fill={C.textMuted}/><circle cx="2.5" cy="7" r="1.5" fill={C.textMuted}/><circle cx="7.5" cy="7" r="1.5" fill={C.textMuted}/><circle cx="2.5" cy="11.5" r="1.5" fill={C.textMuted}/><circle cx="7.5" cy="11.5" r="1.5" fill={C.textMuted}/></svg>
+                            </td>
+                            <td style={S.td} onClick={e=>e.stopPropagation()}><input type="checkbox" checked={checked.includes(r.id)} onChange={()=>toggleOne(r.id)} style={{ width:14,height:14,cursor:"pointer" }}/></td>
+                            <td style={{ ...S.td,color:C.primary,fontWeight:500,cursor:"pointer" }} onClick={()=>onOpen(r)}>{r.nameKo||"(이름 없음)"}</td>
+                            <td style={{ ...S.td,cursor:"pointer" }} onClick={()=>onOpen(r)}>{r.nameEn||"-"}</td>
+                            <td style={{ ...S.td,cursor:"pointer" }} onClick={()=>onOpen(r)}>{r.startDate||"-"}</td>
+                            <td style={{ ...S.td,cursor:"pointer" }} onClick={()=>onOpen(r)}>{r.endDate||"-"}</td>
+                            <td style={{ ...S.td,cursor:"pointer" }} onClick={()=>onOpen(r)}>{r.regDate||"-"}</td>
+                            <td style={{ ...S.td,cursor:"pointer" }} onClick={()=>onOpen(r)}>{r.author||"-"}</td>
+                            <td style={{ ...S.td,cursor:"pointer" }} onClick={()=>onOpen(r)}><Badge color={r.active?"green":"gray"}>{r.active?"사용":"미사용"}</Badge></td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  <div style={{ padding:"10px 20px",borderTop:`1px solid ${C.border}`,display:"flex",alignItems:"center",justifyContent:"flex-end",gap:12 }}>
+                    <span style={{ fontSize:13,color:C.textSub }}>페이지 당 행:</span>
+                    <select style={{ ...S.select,height:30,minWidth:72,fontSize:13 }}><option>100</option><option>50</option><option>20</option></select>
+                    <span style={{ fontSize:13,color:C.textSub }}>1–{filtered.length} / {filtered.length}</span>
+                  </div>
+                </div>
+              </div>
+              <Footer/>
+              <FloatingBar count={checked.length} onDelete={deleteChecked} onClear={()=>setChecked([])}/>
+            </div>
+          );
+        }
+
+        // ══════════════════════════════════════════════════════════
+        // 설정 화면
+        // ══════════════════════════════════════════════════════════
+        function DetailPage({ reg, onBack, onSave }) {
+          const [mainTab, setMainTab] = useState("settings");
+          const [form, setForm] = useState({ nameKo:reg?.nameKo||"", nameEn:reg?.nameEn||"", startDate:reg?.startDate||"", endDate:reg?.endDate||"", active:reg?.active??true });
+          const upForm = (k,v) => setForm(p=>({...p,[k]:v}));
+
+          const [rows, setRows] = useState(reg?.rows||[]);
+          const [history, setHistory] = useState(reg?.history||[]);
+
+          function handleSave() {
+            const saved = {
+              ...(reg||{}),
+              ...form,
+              id: reg?.id || Date.now(),
+              regDate: reg?.regDate || new Date().toISOString().slice(0,10),
+              author: reg?.author || AUTHOR,
+              rows,
+              history,
+            };
+            onSave(saved);
+          }
+
+          return (
+            <div style={{ minHeight:"100vh",background:C.bg,fontFamily:C.font }}>
+              <GNB/>
+              <div style={{ maxWidth:1320,margin:"0 auto",padding:"20px 28px" }}>
+                <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16 }}>
+                  <div style={{ display:"flex",alignItems:"center",gap:8 }}>
+                    <button onClick={onBack} style={{ ...S.btnOutline,padding:"0 10px",border:"none",background:"none",color:C.textSub }}>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M19 12H5M12 19l-7-7 7-7" stroke={C.textSub} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                    </button>
+                    <h1 style={{ margin:0,fontSize:20,fontWeight:500 }}>출장비 설정</h1>
+                  </div>
+                  <button onClick={handleSave} style={{ ...S.btnPrimary,height:38,padding:"0 20px" }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z" stroke="#fff" strokeWidth="1.8" strokeLinecap="round"/><polyline points="17 21 17 13 7 13 7 21" stroke="#fff" strokeWidth="1.8" strokeLinecap="round"/><polyline points="7 3 7 8 15 8" stroke="#fff" strokeWidth="1.8" strokeLinecap="round"/></svg>저장
+                  </button>
+                </div>
+                <div style={{ display:"flex",gap:2,borderBottom:`1px solid ${C.border}`,marginBottom:20 }}>
+                  {[{v:"settings",l:"출장비 기준"},{v:"calc",l:"계산 기준"}].map(t=>(
+                    <button key={t.v} onClick={()=>setMainTab(t.v)} style={{ height:38,padding:"0 20px",border:"none",borderBottom:mainTab===t.v?`2px solid ${C.primary}`:"2px solid transparent",background:"none",fontSize:14,fontWeight:mainTab===t.v?500:400,color:mainTab===t.v?C.primary:C.textSub,cursor:"pointer",fontFamily:C.font,marginBottom:-1 }}>{t.l}</button>
+                  ))}
+                </div>
+                {mainTab==="settings"
+                  ? <SettingsTab form={form} upForm={upForm} rows={rows} setRows={setRows} history={history} setHistory={setHistory}/>
+                  : <CalcTab/>
+                }
+              </div>
+              <Footer/>
+            </div>
+          );
+        }
+
+        // ── 출장비 기준 탭 ────────────────────────────────────────
+        function SettingsTab({ form, upForm, rows, setRows, history, setHistory }) {
+          const [activeTab, setActiveTab] = useState("일비");
+          const [search, setSearch] = useState("");
+          const [checked, setChecked] = useState([]);
+          const [showColSetting, setShowColSetting] = useState(false);
+          const [dragRowIdx, setDragRowIdx] = useState(null);
+          const [dragColIdx, setDragColIdx] = useState(null);
+          const [sortCol, setSortCol] = useState(null);
+          const [sortDir, setSortDir] = useState("asc");
+          const [modal, setModal] = useState(null);
+          const [showHistory, setShowHistory] = useState(false);
+          const [page, setPage] = useState(1);
+          const [pageSize, setPageSize] = useState(20);
+
+          const allCols = activeTab === "교통비"
+            ? ["유형","용도","출장목적","구분","사용자그룹","급지","교통구분","등급","지급기준","지급구분","통화","기준금액","규정금액","지급조건","지급옵션","계산식"]
+            : ["유형","용도","출장목적","구분","사용자그룹","급지","지급구분","통화","기준금액","지급조건","지급옵션","계산식"];
+          const colKeys = activeTab === "교통비"
+            ? ["type","usage","purpose","div","group","grade","transportType","transportGrade","payBasis","payType","currency","amount","useRegAmt","condition","option","useCalc"]
+            : ["type","usage","purpose","div","group","grade","payType","currency","amount","condition","option","useCalc"];
+          const [visibleCols, setVisibleCols] = useState(allCols);
+
+          const tabRows = rows.filter(r => r.usage === activeTab);
+
+          function handleSort(col){ if(sortCol===col){setSortDir(d=>d==="asc"?"desc":"asc");}else{setSortCol(col);setSortDir("asc");} setPage(1); }
+
+          const filtered = tabRows.filter(r => !search || Object.values(r).some(v=>String(v).toLowerCase().includes(search.toLowerCase())));
+          const sorted = sortCol ? [...filtered].sort((a,b)=>{ const ki=allCols.indexOf(sortCol); const key=colKeys[ki]; const av=String(a[key]||""); const bv=String(b[key]||""); return sortDir==="asc"?av.localeCompare(bv,"ko"):bv.localeCompare(av,"ko"); }) : filtered;
+          const totalPages = Math.max(1, Math.ceil(sorted.length/pageSize));
+          const pagedRows = sorted.slice((page-1)*pageSize, page*pageSize);
+          const allChecked = pagedRows.length>0&&pagedRows.every(r=>checked.includes(r.id));
+
+          function toggleOne(id){ setChecked(p=>p.includes(id)?p.filter(x=>x!==id):[...p,id]); }
+          function toggleAll(){ allChecked?setChecked(p=>p.filter(x=>!pagedRows.map(r=>r.id).includes(x))):setChecked(p=>[...new Set([...p,...pagedRows.map(r=>r.id)])]); }
+          function deleteChecked(){ setRows(p=>p.filter(r=>!checked.includes(r.id))); setChecked([]); }
+
+          function diffFields(oldRow, newRow) {
+            const keys = Object.keys(newRow).filter(k=>k!=="id");
+            return keys.filter(k=>String(oldRow?.[k])!==String(newRow[k])).map(k=>({ field:k, before:oldRow?.[k], after:newRow[k] }));
+          }
+          function addHistoryEntry(action, oldRow, newRow) {
+            setHistory(p=>[{
+              id:Date.now(), action, changedAt:new Date().toLocaleString("ko-KR",{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}),
+              changedBy:AUTHOR, usage:newRow?.usage||oldRow?.usage||activeTab,
+              changes: oldRow ? diffFields(oldRow, newRow) : [],
+            }, ...p]);
+          }
+
+          function handleModalConfirm(formData) {
+            const data = {...formData, condition: makeConditionStr(formData)};
+            if(modal.mode==="add"){
+              const newRow = {...data, id:Date.now()};
+              setRows(p=>[...p, newRow]);
+              addHistoryEntry("신규 등록", null, newRow);
+            } else {
+              const updated = {...modal.row, ...data};
+              setRows(p=>p.map(r=>r.id===modal.row.id?updated:r));
+              addHistoryEntry("항목 수정", modal.row, updated);
+            }
+            setModal(null);
+          }
+
+          function handleSaveAndContinue(formData) {
+            const data = {...formData, condition: makeConditionStr(formData)};
+            const newRow = {...data, id:Date.now()};
+            setRows(p=>[...p, newRow]);
+            addHistoryEntry("신규 등록", null, newRow);
+          }
+
+          function handleRowDragStart(idx){ setDragRowIdx(idx); }
+          function handleRowDrop(targetId){
+            if(dragRowIdx===null)return;
+            const dragId = pagedRows[dragRowIdx]?.id;
+            if(!dragId||dragId===targetId)return;
+            setRows(prev=>{
+              const n=[...prev];
+              const fromI=n.findIndex(r=>r.id===dragId);
+              const toI=n.findIndex(r=>r.id===targetId);
+              const[m]=n.splice(fromI,1);
+              n.splice(toI,0,m);
+              return n;
+            });
+            setDragRowIdx(null);
+          }
+
+          return (
+            <div style={{ display:"flex",flexDirection:"column",gap:16 }}>
+              <div style={S.card}>
+                <div style={{ padding:"14px 20px",borderBottom:`1px solid ${C.border}`,fontSize:14,fontWeight:500 }}>출장 규정 기본정보</div>
+                <div style={{ padding:"18px 20px",display:"flex",flexDirection:"column",gap:14 }}>
+                  <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr 120px",gap:16,alignItems:"end" }}>
+                    <div>
+                      <label style={{ fontSize:12,color:C.textSub,display:"block",marginBottom:5 }}>규정 이름(한국어) <span style={{ color:"#e24b4a" }}>*</span></label>
+                      <input value={form.nameKo} onChange={e=>upForm("nameKo",e.target.value)} placeholder="규정 이름" style={{ ...S.input,width:"100%" }}/>
+                    </div>
+                    <div>
+                      <label style={{ fontSize:12,color:C.textSub,display:"block",marginBottom:5 }}>규정 이름(영문) — 영문만 입력</label>
+                      <input value={form.nameEn} onChange={e=>upForm("nameEn",e.target.value.replace(/[^a-zA-Z0-9\s\-_.,]/g,""))} placeholder="English only" style={{ ...S.input,width:"100%" }}/>
+                    </div>
+                    <div style={{ display:"flex",alignItems:"center",gap:8,height:36 }}>
+                      <Toggle on={form.active} onChange={()=>upForm("active",!form.active)}/>
+                      <span style={{ fontSize:13 }}>사용</span>
+                    </div>
+                  </div>
+                  <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr 120px",gap:16 }}>
+                    <div>
+                      <label style={{ fontSize:12,color:C.textSub,display:"block",marginBottom:5 }}>적용시작일 <span style={{ color:"#e24b4a" }}>*</span></label>
+                      <DatePicker value={form.startDate} onChange={v=>upForm("startDate",v)} placeholder="날짜 선택"/>
+                    </div>
+                    <div>
+                      <label style={{ fontSize:12,color:C.textSub,display:"block",marginBottom:5 }}>적용종료일</label>
+                      <DatePicker value={form.endDate} onChange={v=>upForm("endDate",v)} placeholder="날짜 선택"/>
+                    </div>
+                    <div/>
+                  </div>
+                </div>
+              </div>
+
+              <div style={S.card}>
+                <div style={{ display:"flex",borderBottom:`1px solid ${C.border}`,padding:"0 20px" }}>
+                  {USAGE_TABS.map(t=>(
+                    <button key={t} onClick={()=>{setActiveTab(t);setPage(1);setSearch("");setVisibleCols(t==="교통비"?["유형","용도","출장목적","구분","사용자그룹","급지","교통구분","등급","지급기준","지급구분","통화","기준금액","규정금액","지급조건","지급옵션","계산식"]:["유형","용도","출장목적","구분","사용자그룹","급지","지급구분","통화","기준금액","지급조건","지급옵션","계산식"]);}} style={{ height:44,padding:"0 18px",border:"none",borderBottom:activeTab===t?`2px solid ${C.primary}`:"2px solid transparent",background:"none",fontSize:13,fontWeight:activeTab===t?500:400,color:activeTab===t?C.primary:C.textSub,cursor:"pointer",fontFamily:C.font,marginBottom:-1 }}>{t}</button>
+                  ))}
+                </div>
+                <div style={{ padding:"10px 20px",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",gap:8 }}>
+                  <div style={{ position:"relative",flex:1,maxWidth:360 }}>
+                    <svg style={{ position:"absolute",left:10,top:"50%",transform:"translateY(-50%)",pointerEvents:"none" }} width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke={C.textMuted} strokeWidth="1.5"/><path d="M16.5 16.5l3.5 3.5" stroke={C.textMuted} strokeWidth="1.5" strokeLinecap="round"/></svg>
+                    <input value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}} placeholder="유형, 출장목적, 사용자그룹 검색" style={{ ...S.input,paddingLeft:30,width:"100%" }}/>
+                  </div>
+                  <div style={{ position:"relative" }}>
+                    <button onClick={()=>setShowColSetting(p=>!p)} style={{ ...S.btnOutline,height:32,padding:"0 12px",fontSize:12 }}>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M3 6h18M3 12h18M3 18h18" stroke={C.text} strokeWidth="1.8" strokeLinecap="round"/></svg>보기 설정
+                    </button>
+                    {showColSetting&&(
+                      <div style={{ position:"absolute",top:38,left:0,background:C.paper,border:`1px solid ${C.border}`,borderRadius:C.rl,padding:"10px 14px",zIndex:500,minWidth:180,boxShadow:"0 4px 16px rgba(0,0,0,0.15)" }}>
+                        <div style={{ fontSize:12,fontWeight:500,color:C.textSub,marginBottom:8 }}>표시 열 선택</div>
+                        {allCols.map(col=>(
+                          <label key={col} style={{ display:"flex",alignItems:"center",gap:8,padding:"4px 0",cursor:"pointer",fontSize:13 }}>
+                            <input type="checkbox" checked={visibleCols.includes(col)} onChange={()=>setVisibleCols(p=>p.includes(col)?p.filter(c=>c!==col):[...p,col])} style={{ width:14,height:14 }}/>{col}
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ flex:1 }}/>
+                  <button onClick={()=>setShowHistory(true)} style={{ ...S.btnOutline,height:32,padding:"0 12px",fontSize:12,color:C.textSub,gap:5 }}>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 8v4l3 3" stroke={C.textSub} strokeWidth="1.5" strokeLinecap="round"/><circle cx="12" cy="12" r="9" stroke={C.textSub} strokeWidth="1.5"/></svg>
+                    이력관리 {history.length>0&&<span style={{ background:C.primary,color:"#fff",borderRadius:10,fontSize:10,padding:"1px 6px",fontWeight:600 }}>{history.length}</span>}
+                  </button>
+                  <button onClick={()=>setModal({mode:"add"})} style={{ ...S.btnPrimary,height:32,padding:"0 14px",fontSize:12 }}>
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="#fff" strokeWidth="2.5" strokeLinecap="round"/></svg>추가
+                  </button>
+                </div>
+
+                <div style={{ overflowX:"auto", borderRadius:`0 0 ${C.rl}px ${C.rl}px` }}>
+                  <table style={{ width:"100%",borderCollapse:"collapse" }}>
+                    <thead>
+                      <tr>
+                        <th style={{ ...S.th,width:28 }}/>
+                        <th style={{ ...S.th,width:36 }}><input type="checkbox" checked={allChecked} onChange={toggleAll} style={{ width:14,height:14 }}/></th>
+                        {allCols.filter(h=>visibleCols.includes(h)).map((h,ci)=>{
+                          const active=sortCol===h;
+                          const isDraggingThis=dragColIdx===ci;
+                          return(
+                            <th key={h}
+                              draggable
+                              onDragStart={()=>setDragColIdx(ci)}
+                              onDragOver={e=>e.preventDefault()}
+                              onDrop={()=>{
+                                if(dragColIdx===null||dragColIdx===ci)return;
+                                setVisibleCols(p=>{
+                                  const ordered=allCols.filter(c=>p.includes(c));
+                                  const n=[...ordered];
+                                  const [moved]=n.splice(dragColIdx,1);
+                                  n.splice(ci,0,moved);
+                                  return n;
+                                });
+                                setDragColIdx(null);
+                              }}
+                              onDragEnd={()=>setDragColIdx(null)}
+                              onClick={()=>handleSort(h)}
+                              style={{ ...S.th,cursor:"grab",opacity:isDraggingThis?0.4:1,background:isDraggingThis?"#dbeafe":"#f8f9fb" }}>
+                              <div style={{ display:"flex",alignItems:"center",gap:4 }}>{h}
+                                <span style={{ display:"flex",flexDirection:"column",gap:1,opacity:active?1:0.25 }}>
+                                  <svg width="7" height="5" viewBox="0 0 7 5" fill="none"><path d="M3.5 0L7 5H0Z" fill={active&&sortDir==="asc"?C.primary:C.textSub}/></svg>
+                                  <svg width="7" height="5" viewBox="0 0 7 5" fill="none"><path d="M3.5 5L0 0H7Z" fill={active&&sortDir==="desc"?C.primary:C.textSub}/></svg>
+                                </span>
+                              </div>
+                            </th>
+                          );
+                        })}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pagedRows.length===0?(
+                        <tr><td colSpan={visibleCols.length+2} style={{ ...S.td,textAlign:"center",color:C.textMuted,padding:"32px 0" }}>등록된 항목이 없습니다. 추가 버튼을 클릭하세요.</td></tr>
+                      ):pagedRows.map((r,i)=>{
+                        const isDrag=dragRowIdx===i;
+                        const isChecked=checked.includes(r.id);
+                        return(
+                          <tr key={r.id} draggable onDragStart={()=>handleRowDragStart(i)} onDragOver={e=>e.preventDefault()} onDrop={()=>handleRowDrop(r.id)} onDragEnd={()=>setDragRowIdx(null)}
+                            style={{ background:isDrag?"#dbeafe":isChecked?"#eef4fb":i%2===0?C.paper:"#fafbfc",opacity:isDrag?0.5:1 }}>
+                            <td style={{ ...S.td,padding:"8px 6px",textAlign:"center",cursor:"grab" }}>
+                              <svg width="10" height="14" viewBox="0 0 10 14" fill="none"><circle cx="2.5" cy="2.5" r="1.5" fill={C.textMuted}/><circle cx="7.5" cy="2.5" r="1.5" fill={C.textMuted}/><circle cx="2.5" cy="7" r="1.5" fill={C.textMuted}/><circle cx="7.5" cy="7" r="1.5" fill={C.textMuted}/><circle cx="2.5" cy="11.5" r="1.5" fill={C.textMuted}/><circle cx="7.5" cy="11.5" r="1.5" fill={C.textMuted}/></svg>
+                            </td>
+                            <td style={S.td} onClick={e=>e.stopPropagation()}><input type="checkbox" checked={isChecked} onChange={()=>toggleOne(r.id)} style={{ width:14,height:14,cursor:"pointer" }}/></td>
+                            {allCols.filter(h=>visibleCols.includes(h)).map(col=>{
+                              const key=colKeys[allCols.indexOf(col)];
+                              const val=r[key];
+                              let cell;
+                              if(key==="type") cell=<Badge color={val==="국내"?"blue":"yellow"}>{val}</Badge>;
+                              else if(key==="payType") cell=<Badge color={val==="미지급"?"red":val==="정액"?"green":val==="실비"?"navy":"orange"}>{val||"-"}</Badge>;
+                              else if(key==="useCalc") cell=<Badge color={val?"green":"gray"}>{val?"사용":"미사용"}</Badge>;
+                              else if(key==="usage") cell=<Badge color="navy">{val}</Badge>;
+                              else if(key==="payBasis") cell=<Badge color={val==="등급"?"orange":"blue"}>{val||"금액"}</Badge>;
+                              else if(key==="useRegAmt") {
+                                const gradeTypes=["항공","열차","고속버스"];
+                                const showReg=r.payBasis==="등급"&&gradeTypes.includes(r.transportType);
+                                cell=showReg?<Badge color={val?"green":"gray"}>{val?"사용":"미사용"}</Badge>:<span style={{color:C.textMuted}}>-</span>;
+                              }
+                              else if(key==="transportType") cell=<span style={{ color:val?C.text:C.textMuted }}>{val||"-"}</span>;
+                              else if(key==="transportGrade") {
+                                const gradeTypes=["항공","열차","고속버스"];
+                                cell=gradeTypes.includes(r.transportType)&&val?<span style={{color:C.text}}>{val}</span>:<span style={{color:C.textMuted}}>-</span>;
+                              }
+                              else cell=<span style={{ color:String(val)==="-"?C.textMuted:C.text }}>{String(val==null?"-":val)}</span>;
+                              return <td key={col} style={{ ...S.td,cursor:"pointer" }} onClick={()=>setModal({mode:"edit",row:r})}>{cell}</td>;
+                            })}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div style={{ height:5,background:"#e5e7eb" }}><div style={{ height:"100%",width:`${sorted.length===0?0:Math.min(page*pageSize,sorted.length)/sorted.length*100}%`,background:"#9ca3af",transition:"width .3s" }}/></div>
+                <div style={{ padding:"10px 20px",borderTop:`1px solid ${C.border}`,display:"flex",alignItems:"center",position:"relative" }}>
+                  <div style={{ position:"absolute",left:"50%",transform:"translateX(-50%)",display:"flex",alignItems:"center",gap:4 }}>
+                    {[{ic:"«",fn:()=>setPage(1),d:page===1},{ic:"‹",fn:()=>setPage(p=>Math.max(1,p-1)),d:page===1}].map((b,i)=>(
+                      <button key={i} onClick={b.fn} disabled={b.d} style={{ width:28,height:28,border:"none",background:"none",cursor:b.d?"default":"pointer",opacity:b.d?0.3:0.7,fontSize:14 }}>{b.ic}</button>
+                    ))}
+                    {Array.from({length:totalPages},(_,i)=>i+1).filter(p=>Math.abs(p-page)<=2).map(p=>(
+                      <button key={p} onClick={()=>setPage(p)} style={{ width:30,height:30,borderRadius:"50%",border:"none",background:p===page?C.primary:"none",color:p===page?"#fff":C.textSub,fontSize:13,fontWeight:p===page?500:400,cursor:"pointer" }}>{p}</button>
+                    ))}
+                    {[{ic:"›",fn:()=>setPage(p=>Math.min(totalPages,p+1)),d:page===totalPages},{ic:"»",fn:()=>setPage(totalPages),d:page===totalPages}].map((b,i)=>(
+                      <button key={i} onClick={b.fn} disabled={b.d} style={{ width:28,height:28,border:"none",background:"none",cursor:b.d?"default":"pointer",opacity:b.d?0.3:0.7,fontSize:14 }}>{b.ic}</button>
+                    ))}
+                  </div>
+                  <div style={{ marginLeft:"auto",display:"flex",alignItems:"center",gap:8 }}>
+                    <span style={{ fontSize:13,color:C.textSub }}>보기</span>
+                    <select value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(1);}} style={{ ...S.select,height:30,minWidth:76,fontSize:13 }}>
+                      {[5,10,20,50,100].map(n=><option key={n} value={n}>{n}개</option>)}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {modal&&<RowModal initial={modal.mode==="edit"?modal.row:null} activeTab={activeTab} onConfirm={handleModalConfirm} onSaveAndContinue={handleSaveAndContinue} onClose={()=>setModal(null)}/>}
+              {showHistory&&<HistoryModal history={history} onClose={()=>setShowHistory(false)}/>}
+              <FloatingBar count={checked.length} onDelete={deleteChecked} onClear={()=>setChecked([])}/>
+            </div>
+          );
+        }
+
+        // ── 계산 기준 탭 상수/컴포넌트 ───────────────────────────
+        const ITEMS2=[
+          {id:"purpose",label:"출장목적",type:"select",options:["출장목적","해외일반출장","해외교육출장","국내교육출장-재근지","국내교육출장-원격지"]},
+          {id:"dayType",label:"평일/공휴일",type:"select",options:["평일/공휴일","평일","공휴일","주말"]},
+          {id:"c1",label:"2식 이상 취식",type:"yesno"},{id:"c2",label:"합숙",type:"yesno"},
+          {id:"c5",label:"전일출발",type:"yesno"},{id:"c6",label:"익일도착",type:"yesno"},
+          {id:"transport",label:"이동수단",type:"transport"},{id:"timeCondition",label:"출장시간",type:"timeCondition"},
+          {id:"company",label:"회사",type:"company"},{id:"department",label:"부서",type:"department"},
+          {id:"destination",label:"특정 목적지",type:"destination"},{id:"distance",label:"이동 거리",type:"distance"},
+          {id:"dateRange",label:"날짜 옵션",type:"dateRange"},{id:"periodRange",label:"기간 옵션",type:"periodRange"},
+          {id:"dayIndex",label:"일자 옵션",type:"dayIndex"},
+        ];
+        const ITEM_GROUPS2=[
+          {label:"기본 조건",ids:["purpose","dayType","transport","timeCondition"]},
+          {label:"대상 조건",ids:["company","department","destination","distance"]},
+          {label:"출장 항목",ids:["c1","c2","c5","c6"],note:"선택 입력(출장) 및 출장기간 외 경비 허용 항목에서 사용자가 직접 만든 입력항목이 여기에 표시됩니다."},
+          {label:"기간/일자 조건",ids:["dateRange","periodRange","dayIndex"]},
+        ];
+        const DETAIL_META={transport:{icon:"🚗",label:"이동수단"},timeCondition:{icon:"⏱",label:"출장시간"},company:{icon:"🏢",label:"회사"},department:{icon:"👥",label:"부서"},destination:{icon:"📍",label:"특정 목적지"},distance:{icon:"📏",label:"이동 거리"},dateRange:{icon:"📅",label:"날짜 옵션"},periodRange:{icon:"🗓",label:"기간 옵션"},dayIndex:{icon:"📆",label:"일자 옵션"}};
+        const DETAIL_TYPES=Object.keys(DETAIL_META);
+        const NO_INLINE=["transport","timeCondition","company","department","destination","distance","dateRange","periodRange","dayIndex"];
+        const YESNO={c1:{label:"2식 이상 취식",yes:"2식-YES",no:"2식-NO"},c2:{label:"합숙",yes:"합숙-YES",no:"합숙-NO"},c5:{label:"전일출발",yes:"전일출발-YES",no:"전일출발-NO"},c6:{label:"익일도착",yes:"익일도착-YES",no:"익일도착-NO"}};
+        const CALC2=[{v:"daily",l:"일별계산"},{v:"dailyDiff",l:"일별계산(차등)"},{v:"departArrive",l:"출발일·종료일 지급"},{v:"excludeDepart",l:"출장기간 -1(출발일)"},{v:"excludeArrive",l:"출장기간 -1(도착일)"},{v:"excludeN",l:"출장기간 -N일"}];
+        const OPS2=[{v:"none",l:"미적용"},{v:"fixed",l:"정액"},{v:"x",l:"×"},{v:"+",l:"+"},{v:"-",l:"-"},{v:"/",l:"÷"}];
+        const CURRENCIES2=["KRW","USD","EUR","JPY","CNY","GBP"];
+        const TABS2=["일비","식비","숙박비","교통비"];
+        const SAMPLE_DEPTS=["인사팀","회계팀","재무팀","영업부"];
+        const SAMPLE_DEST=["비즈플레이","새회사","서울역"];
+        const HOURS=Array.from({length:25},(_,i)=>i);
+        const gi2=(id)=>ITEMS2.find(a=>a.id===id);
+        function initDetail2(type){switch(type){case"transport":return{values:[]};case"timeCondition":return{fromHour:0,fromOp:"gte",toHour:4,toOp:"lt",includeLunch:false};case"company":return{values:[]};case"department":return{values:[]};case"destination":return{mode:"dest",singleDest:"",fromDest:"",toDest:""};case"distance":return{value:"",op:"lt",value2:""};case"dateRange":return{from:"",to:""};case"periodRange":return{value:"",op:"gte"};case"dayIndex":return{rows:[{type:"pct",dir:"inc",fromDay:"",pct:"",currency:"KRW",amt:""}]};default:return{};}}
+        function initTab2(){return{conditions:[]};}
+
+        function SpChip({label,onRemove}){return(<span style={{display:"inline-flex",alignItems:"center",gap:4,background:C.primaryLight,color:C.primary,padding:"2px 9px",borderRadius:20,fontSize:11,fontWeight:500}}>{label}{onRemove&&<span onClick={onRemove} style={{cursor:"pointer",fontWeight:700,fontSize:13,lineHeight:1,marginLeft:2}}>×</span>}</span>);}
+        function TransportDet({detail,onChange}){const ts=[{id:1,name:"렌트카"},{id:2,name:"회사차"},{id:3,name:"대중교통"}];return(<div style={{display:"flex",flexWrap:"wrap",gap:6}}>{ts.map(t=>{const on=detail.values.includes(t.name);return(<div key={t.id} onClick={()=>{const v=on?detail.values.filter(x=>x!==t.name):[...detail.values,t.name];onChange({...detail,values:v});}} style={{height:30,padding:"0 12px",borderRadius:20,fontSize:12,cursor:"pointer",border:`1.5px solid ${on?C.primary:C.border}`,background:on?C.primaryLight:C.paper,color:on?C.primary:C.textSub,display:"inline-flex",alignItems:"center",gap:4,userSelect:"none"}}>{on&&<svg width="10" height="8" viewBox="0 0 12 10" fill="none"><path d="M1 5l3.5 3.5L11 1" stroke={C.primary} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>}{t.name}</div>);})}</div>);}
+        function TimeDet({detail,onChange,lF,lT}){const ls=`${String(lF.h).padStart(2,"0")}:${String(lF.m).padStart(2,"0")} ~ ${String(lT.h).padStart(2,"0")}:${String(lT.m).padStart(2,"0")}`;return(<div style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap"}}><select value={detail.fromHour} onChange={e=>onChange({...detail,fromHour:Number(e.target.value)})} style={{...S.select,minWidth:84}}>{HOURS.map(h=><option key={h} value={h}>{h}시간</option>)}</select><select value={detail.fromOp} onChange={e=>onChange({...detail,fromOp:e.target.value})} style={{...S.select,minWidth:66}}>{[{v:"gte",l:"이상"},{v:"gt",l:"초과"}].map(o=><option key={o.v} value={o.v}>{o.l}</option>)}</select><span style={{fontSize:13,color:C.textSub}}>~</span><select value={detail.toHour} onChange={e=>onChange({...detail,toHour:Number(e.target.value)})} style={{...S.select,minWidth:84}}>{HOURS.map(h=><option key={h} value={h}>{h}시간</option>)}</select><select value={detail.toOp} onChange={e=>onChange({...detail,toOp:e.target.value})} style={{...S.select,minWidth:66}}>{[{v:"lt",l:"미만"},{v:"lte",l:"이하"}].map(o=><option key={o.v} value={o.v}>{o.l}</option>)}</select><div onClick={()=>onChange({...detail,includeLunch:!detail.includeLunch})} style={{display:"inline-flex",alignItems:"center",gap:6,cursor:"pointer",padding:"0 10px",borderRadius:C.rs,border:`1.5px solid ${detail.includeLunch?C.primary:C.border}`,background:detail.includeLunch?C.primaryLight:C.paper,height:36,userSelect:"none"}}><div style={{width:13,height:13,borderRadius:3,border:`2px solid ${detail.includeLunch?C.primary:C.border}`,background:detail.includeLunch?C.primary:"transparent",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{detail.includeLunch&&<svg width="8" height="6" viewBox="0 0 9 7" fill="none"><path d="M1 3.5l2.5 2.5 5-5" stroke="#fff" strokeWidth="1.5" strokeLinecap="round"/></svg>}</div><span style={{fontSize:12,color:detail.includeLunch?C.primary:C.textSub}}>점심시간 포함</span><span style={{fontSize:11,color:C.textMuted}}>({ls})</span></div></div>);}
+        function CompDet({detail,onChange}){return(<select value={detail.values[0]||""} onChange={e=>onChange({...detail,values:e.target.value?[e.target.value]:[]})} style={{...S.select,width:"100%",color:!detail.values[0]?C.textMuted:C.text}}><option value="">선택하세요.</option>{["본사","한국지사","미국법인","일본법인"].map(c=><option key={c} value={c}>{c}</option>)}</select>);}
+        function DeptDet({detail,onChange}){const [pop,setPop]=useState(false);return(<div style={{display:"flex",flexDirection:"column",gap:6}}><button onClick={()=>setPop(true)} style={{...S.btnOutline,width:"100%",justifyContent:"space-between",color:detail.values.length>0?C.text:C.textMuted}}><span>{detail.values.length>0?`${detail.values.length}개 선택됨`:"부서 선택"}</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke={C.textSub} strokeWidth="1.5"/><path d="M16.5 16.5l3.5 3.5" stroke={C.textSub} strokeWidth="1.5" strokeLinecap="round"/></svg></button>{detail.values.length>0&&<div style={{display:"flex",flexWrap:"wrap",gap:4}}>{detail.values.map(v=><SpChip key={v} label={v} onRemove={()=>onChange({...detail,values:detail.values.filter(x=>x!==v)})}/>)}</div>}{pop&&<SearchPopup title="부서" items={SAMPLE_DEPTS} selected={detail.values} multi={true} onConfirm={v=>{onChange({...detail,values:v});setPop(false);}} onClose={()=>setPop(false)}/>}</div>);}
+        function DestDet({detail,onChange}){const [fp,setFp]=useState(false);const [tp,setTp]=useState(false);const [sp,setSp]=useState(false);return(<div style={{display:"flex",flexDirection:"column",gap:8}}><div style={{display:"flex",gap:14}}>{[{v:"dest",l:"목적지"},{v:"route",l:"목적지 (from-to)"}].map(opt=>(<label key={opt.v} onClick={()=>onChange({...detail,mode:opt.v,fromDest:"",toDest:"",singleDest:""})} style={{display:"flex",alignItems:"center",gap:6,cursor:"pointer",fontSize:13}}><div style={{width:15,height:15,borderRadius:"50%",border:`2px solid ${detail.mode===opt.v?C.primary:C.border}`,background:detail.mode===opt.v?C.primary:"transparent",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{detail.mode===opt.v&&<div style={{width:5,height:5,borderRadius:"50%",background:"#fff"}}/>}</div>{opt.l}</label>))}</div>{detail.mode==="dest"&&<div style={{position:"relative"}}><input readOnly value={detail.singleDest||""} placeholder="목적지 선택" style={{...S.input,width:"100%",cursor:"pointer",paddingRight:32}} onClick={()=>setSp(true)}/><svg onClick={()=>setSp(true)} style={{position:"absolute",right:9,top:"50%",transform:"translateY(-50%)",cursor:"pointer"}} width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke={C.textSub} strokeWidth="1.5"/><path d="M16.5 16.5l3.5 3.5" stroke={C.textSub} strokeWidth="1.5" strokeLinecap="round"/></svg></div>}{detail.mode==="route"&&["fromDest","toDest"].map((k,i)=>(<div key={k} style={{position:"relative"}}><input readOnly value={detail[k]} placeholder={i===0?"출발지 선택":"도착지 선택"} style={{...S.input,width:"100%",cursor:"pointer",paddingRight:32}} onClick={()=>i===0?setFp(true):setTp(true)}/><svg onClick={()=>i===0?setFp(true):setTp(true)} style={{position:"absolute",right:9,top:"50%",transform:"translateY(-50%)",cursor:"pointer"}} width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke={C.textSub} strokeWidth="1.5"/><path d="M16.5 16.5l3.5 3.5" stroke={C.textSub} strokeWidth="1.5" strokeLinecap="round"/></svg></div>))}{sp&&<SearchPopup title="목적지" items={SAMPLE_DEST} selected={detail.singleDest?[detail.singleDest]:[]} multi={false} onConfirm={v=>{onChange({...detail,singleDest:v[0]||""});setSp(false);}} onClose={()=>setSp(false)}/>}{fp&&<SearchPopup title="출발지" items={SAMPLE_DEST} selected={detail.fromDest?[detail.fromDest]:[]} multi={false} onConfirm={v=>{onChange({...detail,fromDest:v[0]||""});setFp(false);}} onClose={()=>setFp(false)}/>}{tp&&<SearchPopup title="도착지" items={SAMPLE_DEST} selected={detail.toDest?[detail.toDest]:[]} multi={false} onConfirm={v=>{onChange({...detail,toDest:v[0]||""});setTp(false);}} onClose={()=>setTp(false)}/>}</div>);}
+        function DistDet({detail,onChange}){return(<div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}><input type="number" value={detail.value} onChange={e=>onChange({...detail,value:e.target.value})} placeholder="거리" style={{...S.input,flex:1,minWidth:80}}/><select value={detail.op} onChange={e=>onChange({...detail,op:e.target.value})} style={{...S.select,minWidth:96}}><option value="lt">KM 미만</option><option value="lte">KM 이하</option><option value="gte">KM 이상</option><option value="gt">KM 초과</option><option value="between">KM 범위</option></select>{detail.op==="between"&&<><span style={{fontSize:12,color:C.textSub}}>~</span><input type="number" value={detail.value2} onChange={e=>onChange({...detail,value2:e.target.value})} placeholder="최대" style={{...S.input,flex:1}}/><span style={{fontSize:12,color:C.textSub}}>KM</span></>}</div>);}
+        function DateDet({detail,onChange}){return(<div style={{display:"flex",alignItems:"center",gap:8}}><input type="date" value={detail.from} onChange={e=>onChange({...detail,from:e.target.value})} style={{...S.input,flex:1}}/><span style={{fontSize:13,color:C.textSub}}>~</span><input type="date" value={detail.to} onChange={e=>onChange({...detail,to:e.target.value})} style={{...S.input,flex:1}}/></div>);}
+        function PeriodDet({detail,onChange}){return(<div style={{display:"flex",alignItems:"center",gap:8}}><input type="number" value={detail.value} onChange={e=>onChange({...detail,value:e.target.value})} placeholder="일수" style={{...S.input,flex:1}}/><select value={detail.op} onChange={e=>onChange({...detail,op:e.target.value})} style={{...S.select,minWidth:88}}><option value="gte">일 이상</option><option value="gt">일 초과</option><option value="lte">일 이하</option><option value="lt">일 미만</option></select></div>);}
+        function DayIdxDet({detail,onChange}){
+          function upR(i,f,v){const r=[...detail.rows];r[i]={...r[i],[f]:v};onChange({...detail,rows:r});}
+          function rmR(i){onChange({...detail,rows:detail.rows.filter((_,j)=>j!==i)});}
+          return(<div style={{display:"flex",flexDirection:"column",gap:6}}>{detail.rows.map((row,i)=>(<div key={i} style={{background:C.bg,borderRadius:C.rs,border:`1px solid ${C.border}`,padding:"8px 10px",display:"flex",alignItems:"center",gap:6,flexWrap:"wrap"}}><select value={row.type} onChange={e=>upR(i,"type",e.target.value)} style={{...S.select,minWidth:100}}><option value="pct">비율증감</option><option value="amtInc">금액증액</option><option value="amtDec">금액감액</option></select>{row.type==="pct"&&<select value={row.dir} onChange={e=>upR(i,"dir",e.target.value)} style={{...S.select,minWidth:70}}><option value="inc">증액</option><option value="dec">감액</option></select>}<input type="number" value={row.fromDay} onChange={e=>upR(i,"fromDay",Math.max(0,Number(e.target.value)))} min="0" placeholder="일" style={{...S.input,width:54}}/><span style={{fontSize:12,color:C.textSub,flexShrink:0}}>일 후부터</span>{row.type==="pct"?(<><input type="number" value={row.pct} onChange={e=>upR(i,"pct",e.target.value)} placeholder="%" style={{...S.input,width:64}}/><span style={{fontSize:12,color:C.textSub}}>%</span></>):(<><select value={row.currency} onChange={e=>upR(i,"currency",e.target.value)} style={{...S.select,minWidth:70}}>{CURRENCIES2.map(c=><option key={c}>{c}</option>)}</select><input type="number" value={row.amt} onChange={e=>upR(i,"amt",e.target.value)} placeholder="금액" style={{...S.input,width:96}}/></>)}<div style={{flex:1}}/>{detail.rows.length>1&&<button onClick={()=>rmR(i)} style={{width:22,height:22,borderRadius:4,border:"none",background:C.errorBg,color:C.error,cursor:"pointer",fontSize:12,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center"}}>×</button>}</div>))}</div>);}
+
+        function DetailPanel2({items,details,onChange,lF,lT}){
+          const di=items.filter(it=>DETAIL_TYPES.includes(it.id));
+          if(di.length===0)return null;
+          const [open,setOpen]=useState(true);
+          return(<div style={{borderTop:`1px solid ${C.border}`,background:"#f8f9fb"}}>
+            <div onClick={()=>setOpen(p=>!p)} style={{padding:"6px 14px",display:"flex",alignItems:"center",gap:6,cursor:"pointer",userSelect:"none"}}>
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" style={{transform:open?"rotate(180deg)":"rotate(0deg)",transition:"transform .15s",flexShrink:0}}><path d="M6 9l6 6 6-6" stroke={C.textSub} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              <span style={{fontSize:11,fontWeight:500,color:C.textSub}}>세부 조건 설정</span>
+              {!open&&<span style={{fontSize:11,color:C.textMuted,marginLeft:4}}>{di.map(i=>DETAIL_META[i.id]?.label).join(", ")}</span>}
+            </div>
+            {open&&<div style={{padding:"0 14px 12px"}}><div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10}}>
+              {di.map(it=>{
+                const d=details[it.id]||initDetail2(it.type);const meta=DETAIL_META[it.id];
+                const fw=["transport"].includes(it.id);
+                const span2=["dayIndex","timeCondition"].includes(it.id);
+                return(<div key={it.id} style={{background:C.paper,borderRadius:C.rs,border:`1px solid ${C.border}`,overflow:"hidden",gridColumn:fw?"1 / -1":span2?"span 2":undefined}}>
+                  <div style={{padding:"6px 10px",borderBottom:`1px solid ${C.border}`,background:C.primaryLight,display:"flex",alignItems:"center",gap:5}}>
+                    <span style={{fontSize:12}}>{meta.icon}</span><span style={{fontSize:11,fontWeight:500,color:C.primary}}>{meta.label}</span>
+                  </div>
+                  <div style={{padding:"10px 10px"}}>
+                    {it.type==="transport"&&<TransportDet detail={d} onChange={v=>onChange(it.id,v)}/>}
+                    {it.type==="timeCondition"&&<TimeDet detail={d} onChange={v=>onChange(it.id,v)} lF={lF} lT={lT}/>}
+                    {it.type==="company"&&<CompDet detail={d} onChange={v=>onChange(it.id,v)}/>}
+                    {it.type==="department"&&<DeptDet detail={d} onChange={v=>onChange(it.id,v)}/>}
+                    {it.type==="destination"&&<DestDet detail={d} onChange={v=>onChange(it.id,v)}/>}
+                    {it.type==="distance"&&<DistDet detail={d} onChange={v=>onChange(it.id,v)}/>}
+                    {it.type==="dateRange"&&<DateDet detail={d} onChange={v=>onChange(it.id,v)}/>}
+                    {it.type==="periodRange"&&<PeriodDet detail={d} onChange={v=>onChange(it.id,v)}/>}
+                    {it.type==="dayIndex"&&<DayIdxDet detail={d} onChange={v=>onChange(it.id,v)}/>}
+                  </div>
+                </div>);
+              })}
+            </div></div>}
+          </div>);}
+
+        function bS(bg,color,border){return{display:"inline-flex",alignItems:"center",height:24,padding:"0 7px",borderRadius:C.rs,fontSize:11,fontWeight:500,background:bg,color,border:`1px solid ${border||"rgba(0,0,0,0.08)"}`,flexShrink:0,whiteSpace:"nowrap"};}
+
+        function CalcMethodGuide(){
+          const leftItems=[
+            {l:"일별계산",r:"일별 금액 계산 후 합산"},
+            {l:"일별계산(차등)",r:"첫날/중간일/마지막날 각각 다른 비율 적용"},
+            {l:"출발일, 종료일(2일)",r:"출발일 + 종료일 합산 (1일 = 출발일만)"},
+            {l:"출장기간 -1(도착일)",r:"도착일 제외"},
+          ];
+          const rightItems=[
+            {l:"출장기간 -1(출발일)",r:"출발일 제외"},
+            {l:"출장기간 -N일",r:"N일 제외 (N≥출장기간 시 0원)"},
+            {l:"산출물",r:"기준금액 × (금액) / (비율) / (±금액) / (+±날짜) / 미적용(기준금액 그대로 계산)"},
+          ];
+          return(
+            <div style={{margin:"0 20px 12px",borderRadius:C.rs,border:`1px solid ${C.border}`,overflow:"hidden",background:"#f8f9fb"}}>
+              <div style={{padding:"9px 14px",background:"#f0f4f8",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",gap:6}}>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke={C.primary} strokeWidth="1.5"/><path d="M12 8v5M12 16v.5" stroke={C.primary} strokeWidth="1.8" strokeLinecap="round"/></svg>
+                <span style={{fontSize:12,fontWeight:600,color:C.primary}}>계산방식 안내</span>
+              </div>
+              <div style={{padding:"10px 14px",display:"grid",gridTemplateColumns:"1fr 1fr",gap:"4px 20px"}}>
+                {[...leftItems,...rightItems].map((item,i)=>(
+                  <div key={i} style={{display:"flex",gap:6,fontSize:11,lineHeight:1.7,alignItems:"flex-start"}}>
+                    <span style={{fontWeight:600,color:C.primary,flexShrink:0,minWidth:130}}>{item.l}</span>
+                    <span style={{color:C.textSub}}>{item.r}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        }
+
+        function CondVarGuide(){
+          const [open,setOpen]=useState(false);
+          const exRows=[
+            {n:1,items:["출장목적"],val:"국내교육출장-재근지",calc:"일별계산",op:"산출 ×30%",badge:null},
+            {n:2,items:["2식 이상 취식"],val:"",calc:"일별계산(차등)",op:"첫날 ×70%, 중간일 ×50%, 마지막날 ×70%",badge:null},
+            {n:3,items:["합숙"],val:"",calc:"시작일,종료일(2일)",op:"미적용",badge:null},
+            {n:4,items:["2식 이상 취식","렌트카"],val:"",calc:"일별계산",op:"산출 ×50%",badge:"조건2 포함→우선"},
+          ];
+          return(
+            <div style={{margin:"0 20px 12px",borderRadius:C.rs,border:`1px solid ${C.warningBorder}`,overflow:"hidden"}}>
+              <div style={{background:C.warningBg,padding:"10px 14px",display:"flex",alignItems:"center",gap:8}}>
+                <span style={{fontSize:12,fontWeight:600,color:C.warning,flex:1}}>조건변수 우선(순차적용)</span>
+                <button onClick={()=>setOpen(p=>!p)} style={{height:26,padding:"0 12px",borderRadius:C.rs,border:`1px solid ${C.warningBorder}`,background:"#fff",fontSize:11,cursor:"pointer",color:C.warning,fontFamily:C.font}}>{open?"예시 닫기":"예시 보기"}</button>
+              </div>
+              <div style={{background:C.warningBg,padding:"0 14px 10px",fontSize:12,color:C.warning,lineHeight:1.8}}>
+                <b>항목을 모두 포함하는 경우 계산기준을 적용합니다.</b><br/>
+                동일 항목을 포함하는 조건이 여러 개일 때, <b>항목 수가 많은 조건이 우선 적용</b>되고 하위 조건은 무시됩니다. 항목 수가 동일한 경우 <b>순서가 높은(위에 있는) 조건을 우선 적용</b>합니다.
+                <div style={{marginTop:6,fontSize:11,background:"rgba(255,255,255,0.6)",borderRadius:C.rs,padding:"6px 10px",border:`1px solid ${C.warningBorder}`}}><b>* 기준금액</b> : 사용자그룹 / 급지 / 용도 / 목적 기준으로 설정한 금액</div>
+              </div>
+              {open&&(
+                <div style={{background:C.paper,padding:"16px 18px",borderTop:`1px solid ${C.warningBorder}`}}>
+                  <div style={{fontSize:13,fontWeight:600,marginBottom:12}}>적용 예시</div>
+                  <div style={{background:C.bg,borderRadius:C.rs,padding:"12px 14px",marginBottom:10}}>
+                    <div style={{fontSize:11,fontWeight:600,color:C.textSub,marginBottom:8}}>어드민 설정</div>
+                    {exRows.map(r=>(
+                      <div key={r.n} style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap",marginBottom:5,fontSize:12}}>
+                        <span style={{background:C.primary,color:"#fff",padding:"2px 8px",borderRadius:4,fontSize:10,fontWeight:600}}>조건{r.n}</span>
+                        {r.items.map((it,j)=>(<span key={j} style={{display:"flex",alignItems:"center",gap:4}}>{j>0&&<span style={{background:C.warningBg,color:C.warning,padding:"1px 5px",borderRadius:3,fontSize:9,fontWeight:700,border:`1px solid ${C.warningBorder}`}}>AND</span>}<span style={{background:C.primaryLight,color:C.primary,padding:"2px 7px",borderRadius:4,fontSize:10,fontWeight:600}}>{it}</span></span>))}
+                        {r.val&&<span style={{color:C.text}}>= {r.val}</span>}
+                        <span style={{background:"#e0f2fe",color:"#0369a1",padding:"2px 7px",borderRadius:4,fontSize:10}}>{r.calc}</span>
+                        <span style={{color:C.textSub}}>→ {r.op}</span>
+                        {r.badge&&<span style={{background:C.errorBg,color:C.error,padding:"1px 6px",borderRadius:3,fontSize:10,fontWeight:600,border:`1px solid ${C.errorBorder}`}}>{r.badge}</span>}
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+                    <div style={{background:C.warningBg,borderRadius:C.rs,border:`1px solid ${C.warningBorder}`,padding:"14px"}}>
+                      <div style={{fontSize:11,fontWeight:600,color:C.warning,marginBottom:8}}>모든 조건 충족 시</div>
+                      <div style={{fontSize:12,lineHeight:1.9}}>조건1: 40,000 × 30% = <b>12,000원</b><br/>조건2: <span style={{color:C.error,textDecoration:"line-through"}}>미적용</span><br/>조건4: 12,000 × 50% = <b>6,000원</b></div>
+                      <div style={{borderTop:`1px dashed ${C.warning}`,marginTop:8,paddingTop:8}}><b style={{color:C.warning,fontSize:13}}>합계: 12,000원</b></div>
+                    </div>
+                    <div style={{background:C.bg,borderRadius:C.rs,border:`1px solid ${C.border}`,padding:"14px"}}>
+                      <div style={{fontSize:11,fontWeight:600,marginBottom:8}}>조건1+조건2만 충족 시</div>
+                      <div style={{fontSize:12,lineHeight:1.9}}>조건1: 40,000 × 30% = <b>12,000원</b><br/>조건2(차등): 첫날 8,400 / 중간일 6,000 / 마지막날 8,400원</div>
+                      <div style={{borderTop:`1px dashed ${C.textSub}`,marginTop:8,paddingTop:8}}><b style={{fontSize:13}}>합계: 22,800원</b></div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        }
+
+        function CalcTab(){
+          const [tab,setTab]=useState("일비");
+          const [td,setTd]=useState(()=>{const d={};TABS2.forEach(t=>{d[t]=initTab2();});return d;});
+          const [popup,setPopup]=useState(false);
+          const [pR,setPR]=useState([]);
+          const [dragIdx,setDragIdx]=useState(null);
+          const [lF,setLF]=useState({h:12,m:0});
+          const [lT,setLT]=useState({h:13,m:0});
+          const [lunchOpen,setLunchOpen]=useState(false);
+          const condSel={...S.select,height:32,fontSize:12,padding:"0 8px"};
+          const c=td[tab];
+          const sc=(fn)=>setTd(p=>({...p,[tab]:typeof fn==="function"?fn(p[tab]):{...p[tab],...fn}}));
+          function rmCond(i){sc(p=>({...p,conditions:p.conditions.filter((_,j)=>j!==i)}));}
+          function upCond(i,f,v){sc(p=>{const n=[...p.conditions];n[i]={...n[i],[f]:v};return{...p,conditions:n};});}
+          function upItem(ci,ii,v){sc(p=>{const n=[...p.conditions];const items=[...n[ci].items];items[ii]={...items[ii],selectValue:v};n[ci]={...n[ci],items};return{...p,conditions:n};});}
+          function upDetail(ci,id,v){sc(p=>{const n=[...p.conditions];n[ci]={...n[ci],details:{...n[ci].details,[id]:v}};return{...p,conditions:n};});}
+          function moveCond(i,dir){sc(p=>{const ni=i+dir;if(ni<0||ni>=p.conditions.length)return p;const n=[...p.conditions];[n[i],n[ni]]=[n[ni],n[i]];return{...p,conditions:n};});}
+          function getOv(){const ov={};c.conditions.forEach((cd,i)=>{const iIds=cd.items.map(it=>it.id);let best=null,bSz=0;c.conditions.forEach((cd2,j)=>{if(i===j)return;const jIds=cd2.items.map(it=>it.id);if(jIds.length>iIds.length&&iIds.every(id=>jIds.includes(id))&&jIds.length>bSz){best=j;bSz=jIds.length;}});if(best!==null)ov[i]=best;});return ov;}
+          const ov=getOv();const ovMap={};Object.entries(ov).forEach(([k,v])=>{if(!ovMap[v])ovMap[v]=[];ovMap[v].push(Number(k));});
+          function renderYesNo(it,ci,ii){const yn=YESNO[it.id];const v=it.selectValue;return(<select value={v} onChange={e=>upItem(ci,ii,e.target.value)} style={{...condSel,minWidth:110,color:!v?C.textMuted:v==="해당"?C.success:C.error,background:!v?C.paper:v==="해당"?C.successBg:C.errorBg,fontWeight:v?500:400}}><option value="">{yn?.label}</option><option value="해당">{yn?.yes}</option><option value="미해당">{yn?.no}</option></select>);}
+
+          return(<div style={{display:"flex",flexDirection:"column",gap:14}}>
+            <div style={{...S.card,padding:"12px 20px",display:"flex",alignItems:"center",gap:14}}>
+              <span style={{fontSize:13,fontWeight:500,flexShrink:0}}>🍱 점심시간</span>
+              <div style={{flex:1,display:"flex",alignItems:"center",gap:8}}>
+                {!lunchOpen?(<span style={{fontSize:13}}>{String(lF.h).padStart(2,"0")}:{String(lF.m).padStart(2,"0")} ~ {String(lT.h).padStart(2,"0")}:{String(lT.m).padStart(2,"0")}<span style={{marginLeft:6,fontSize:12,color:C.textSub}}>({Math.round((lT.h*60+lT.m)-(lF.h*60+lF.m))}분)</span></span>):(<>
+                  <span style={{fontSize:12,color:C.textSub}}>시작</span>
+                  <select value={lF.h} onChange={e=>setLF(p=>({...p,h:Number(e.target.value)}))} style={{...condSel,width:80}}>{Array.from({length:24},(_,i)=>i).map(h=><option key={h} value={h}>{String(h).padStart(2,"0")}시</option>)}</select>
+                  <select value={lF.m} onChange={e=>setLF(p=>({...p,m:Number(e.target.value)}))} style={{...condSel,width:72}}>{[0,10,15,20,30,40,45,50].map(m=><option key={m} value={m}>{String(m).padStart(2,"0")}분</option>)}</select>
+                  <span style={{fontSize:12,color:C.textSub}}>~</span>
+                  <span style={{fontSize:12,color:C.textSub}}>종료</span>
+                  <select value={lT.h} onChange={e=>setLT(p=>({...p,h:Number(e.target.value)}))} style={{...condSel,width:80}}>{Array.from({length:24},(_,i)=>i).map(h=><option key={h} value={h}>{String(h).padStart(2,"0")}시</option>)}</select>
+                  <select value={lT.m} onChange={e=>setLT(p=>({...p,m:Number(e.target.value)}))} style={{...condSel,width:72}}>{[0,10,15,20,30,40,45,50].map(m=><option key={m} value={m}>{String(m).padStart(2,"0")}분</option>)}</select>
+                </>)}
+              </div>
+              <button onClick={()=>setLunchOpen(p=>!p)} style={S.btnOutline}>{lunchOpen?"완료":"수정"}</button>
+            </div>
+            <div style={S.card}>
+              <div style={{padding:"0 20px",display:"flex",borderBottom:`1px solid ${C.border}`}}>
+                {TABS2.map(t=>(<div key={t} onClick={()=>setTab(t)} style={{padding:"11px 18px",cursor:"pointer",fontSize:13,fontWeight:tab===t?500:400,color:tab===t?C.primary:C.textSub,borderBottom:tab===t?`2px solid ${C.primary}`:"2px solid transparent",marginBottom:-1}}>{t}</div>))}
+              </div>
+              <div style={{padding:"14px 20px 10px",display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+                <span style={{fontSize:14,fontWeight:500}}>{tab} 조건 설정</span>
+                <button onClick={()=>{setPR([]);setPopup(true);}} style={S.btnOutline}><svg width="11" height="11" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke={C.text} strokeWidth="2" strokeLinecap="round"/></svg> 조건추가</button>
+              </div>
+              <CondVarGuide/>
+              <CalcMethodGuide/>
+              <div style={{padding:"0 20px 20px"}}>
+                {c.conditions.length===0?(
+                  <div style={{textAlign:"center",padding:"40px 0",color:C.textMuted,fontSize:13,border:`1.5px dashed ${C.border}`,borderRadius:C.rs}}>조건이 없습니다. 조건추가 버튼을 클릭하세요.</div>
+                ):(
+                  <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                    {c.conditions.map((cd,idx)=>{
+                      const isOv=ov[idx]!==undefined;const ovBy=isOv?ov[idx]:null;
+                      const hasOvO=ovMap[idx]&&ovMap[idx].length>0;
+                      const isDiff=cd.calcMethod==="dailyDiff";const isDA=cd.calcMethod==="departArrive";const isExN=cd.calcMethod==="excludeN";
+                      const isNone=cd.operator==="none";const isFixed=cd.operator==="fixed";
+                      return(
+                        <div key={idx} draggable onDragStart={()=>setDragIdx(idx)} onDragOver={e=>e.preventDefault()}
+                          onDrop={()=>{if(dragIdx!==null&&dragIdx!==idx){sc(p=>{const n=[...p.conditions];const item=n.splice(dragIdx,1)[0];n.splice(idx,0,item);return{...p,conditions:n};});setDragIdx(null);}}} onDragEnd={()=>setDragIdx(null)}
+                          style={{background:isOv?"#fffbeb":dragIdx===idx?"#eef2ff":C.bg,borderRadius:C.rs,border:hasOvO?`1.5px solid ${C.primary}`:isOv?`1.5px dashed ${C.warningBorder}`:dragIdx===idx?`2px dashed ${C.primary}`:`1px solid ${C.border}`,opacity:isOv?0.68:1,overflow:"hidden",cursor:"grab"}}>
+                          <div style={{padding:"9px 12px",display:"flex",alignItems:"center",gap:7,flexWrap:"wrap"}}>
+                            <div style={{display:"flex",flexDirection:"column",gap:2,flexShrink:0}}>
+                              <button onClick={e=>{e.stopPropagation();moveCond(idx,-1);}} disabled={idx===0} style={{width:18,height:13,borderRadius:2,border:"none",background:idx===0?"#e5e7eb":"#9ca3af",color:"#fff",fontSize:8,cursor:idx===0?"default":"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>▲</button>
+                              <button onClick={e=>{e.stopPropagation();moveCond(idx,1);}} disabled={idx===c.conditions.length-1} style={{width:18,height:13,borderRadius:2,border:"none",background:idx===c.conditions.length-1?"#e5e7eb":"#9ca3af",color:"#fff",fontSize:8,cursor:idx===c.conditions.length-1?"default":"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>▼</button>
+                            </div>
+                            <div style={{background:C.primary,color:"#fff",borderRadius:C.rs,height:28,padding:"0 10px",fontSize:12,fontWeight:500,flexShrink:0,display:"flex",alignItems:"center"}}>조건 {idx+1}</div>
+                            {cd.items.map((it,ii)=>{const m=gi2(it.id);if(!m)return null;return(<div key={it.id+ii} style={{display:"flex",alignItems:"center",gap:5,flexShrink:0}}>{ii>0&&<span style={{background:C.warningBg,color:C.warning,borderRadius:3,height:16,padding:"0 5px",fontSize:9,fontWeight:600,display:"flex",alignItems:"center",border:`1px solid ${C.warningBorder}`}}>AND</span>}{m.type==="select"&&<select value={it.selectValue} onChange={e=>upItem(idx,ii,e.target.value)} style={{...condSel,minWidth:108,color:!it.selectValue?C.textMuted:C.text}}>{m.options.map((o,oi)=><option key={o} value={oi===0?"":o} disabled={oi===0}>{o}</option>)}</select>}{m.type==="yesno"&&renderYesNo(it,idx,ii)}{NO_INLINE.includes(it.id)&&<span style={bS(C.primaryLight,C.primary)}>{DETAIL_META[it.id]?.icon} {m.label}</span>}</div>);})}
+                            <div style={{flex:1}}/>
+                            {cd.items.length>1&&<span style={bS(C.warningBg,C.warning,C.warningBorder)}>모두 충족</span>}
+                            {hasOvO&&<span style={bS(C.primaryLight,C.primary)}>우선(조건{ovMap[idx].map(j=>j+1).join(",")} 대체)</span>}
+                            {isOv&&<span style={bS(C.errorBg,C.error,C.errorBorder)}>조건{ovBy+1} 시 미적용</span>}
+                            <button onClick={()=>rmCond(idx)} style={{width:28,height:28,borderRadius:C.rs,border:"none",background:C.errorBg,color:C.error,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",fontSize:15,fontWeight:500,flexShrink:0}}>×</button>
+                          </div>
+                          <div style={{padding:"0 12px 9px",display:"flex",alignItems:"center",gap:7,flexWrap:"wrap"}}>
+                            <select value={cd.calcMethod} onChange={e=>upCond(idx,"calcMethod",e.target.value)} style={{...condSel,minWidth:156}}>{CALC2.map(m=><option key={m.v} value={m.v}>{m.l}</option>)}</select>
+                            <div style={{width:1,height:18,background:C.borderLight,flexShrink:0}}/>
+                            <span style={{fontSize:11,color:C.textSub,flexShrink:0}}>산출</span>
+                            <select value={cd.operator} onChange={e=>upCond(idx,"operator",e.target.value)} style={{...condSel,minWidth:isNone||isFixed?72:50}}>{OPS2.map(op=><option key={op.v} value={op.v}>{op.l}</option>)}</select>
+                            {!isNone&&!isFixed&&!isDiff&&<><input type="number" value={cd.amount} onChange={e=>upCond(idx,"amount",e.target.value)} placeholder="숫자" style={{...S.input,height:32,width:70}}/><select value={cd.unit} onChange={e=>upCond(idx,"unit",e.target.value)} style={{...condSel,minWidth:52}}><option value="%">%</option><option value="원">원</option></select></>}
+                            {isFixed&&<><input type="number" value={cd.fixedAmount} onChange={e=>upCond(idx,"fixedAmount",e.target.value)} placeholder="금액" style={{...S.input,height:32,width:104}}/><select value={cd.fixedCurrency} onChange={e=>upCond(idx,"fixedCurrency",e.target.value)} style={{...condSel,minWidth:72}}>{CURRENCIES2.map(c=><option key={c} value={c}>{c}</option>)}</select></>}
+                            {isNone&&<span style={{fontSize:11,color:C.textMuted,fontStyle:"italic"}}>기준금액 그대로</span>}
+                          </div>
+                          {isDiff&&<div style={{padding:"0 12px 9px"}}><div style={{background:C.paper,borderRadius:C.rs,border:`1px solid ${C.border}`,padding:"9px 12px",display:"flex",gap:14,alignItems:"center",flexWrap:"wrap"}}><span style={{fontSize:11,fontWeight:500,color:C.primary}}>차등 산출</span>{[{l:"첫날",k:"diffFirst",p:"70"},{l:"중간일",k:"diffMid",p:"50"},{l:"마지막날",k:"diffLast",p:"70"}].map(d=>(<div key={d.k} style={{display:"flex",alignItems:"center",gap:5}}><span style={{fontSize:11,color:C.textSub}}>{d.l}</span><span style={{fontSize:11}}>×</span><input type="number" value={cd[d.k]} onChange={e=>upCond(idx,d.k,e.target.value)} placeholder={d.p} style={{...S.input,height:30,width:56}}/><span style={{fontSize:11}}>%</span></div>))}</div></div>}
+                          {isDA&&<div style={{padding:"0 12px 9px"}}><div style={{background:C.paper,borderRadius:C.rs,border:`1px solid ${C.border}`,padding:"8px 12px",display:"flex",gap:12,alignItems:"center"}}><span style={{fontSize:11,fontWeight:500,color:C.primary}}>지급 대상</span><span style={{fontSize:11}}>출발일 ✓</span><span style={{fontSize:11}}>종료일 ✓</span><span style={{fontSize:11}}>중간일 ✗</span></div></div>}
+                          {isExN&&<div style={{padding:"0 12px 9px"}}><div style={{background:C.paper,borderRadius:C.rs,border:`1px solid ${C.border}`,padding:"8px 12px",display:"flex",gap:8,alignItems:"center"}}><span style={{fontSize:11,fontWeight:500,color:C.primary}}>제외 일수</span><input type="number" value={cd.excludeN} onChange={e=>upCond(idx,"excludeN",e.target.value)} placeholder="일" style={{...S.input,height:30,width:70}}/><span style={{fontSize:11,color:C.textSub}}>일 (N≥출장기간 시 0원)</span></div></div>}
+                          <DetailPanel2 items={cd.items.map(it=>gi2(it.id)).filter(Boolean)} details={cd.details||{}} onChange={(id,v)=>upDetail(idx,id,v)} lF={lF} lT={lT}/>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+            {popup&&(
+              <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.35)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000}} onClick={()=>setPopup(false)}>
+                <div style={{background:C.paper,borderRadius:C.rl,width:540,maxHeight:"88vh",boxShadow:"0 8px 40px rgba(0,0,0,0.15)",overflow:"hidden",display:"flex",flexDirection:"column"}} onClick={e=>e.stopPropagation()}>
+                  <div style={{padding:"16px 20px",borderBottom:`1px solid ${C.border}`,display:"flex",justifyContent:"space-between",alignItems:"center",flexShrink:0}}>
+                    <div><div style={{fontSize:14,fontWeight:500}}>조건 항목 선택</div><div style={{fontSize:12,color:C.textSub,marginTop:2}}>여러 항목 선택 가능 · AND 조건으로 결합</div></div>
+                    <button onClick={()=>setPopup(false)} style={{background:"none",border:"none",fontSize:18,color:C.textSub,cursor:"pointer",lineHeight:1}}>×</button>
+                  </div>
+                  <div style={{overflowY:"auto",flex:1,padding:"12px 20px"}}>
+                    {ITEM_GROUPS2.map(grp=>(<div key={grp.label} style={{marginBottom:16}}>
+                      <div style={{fontSize:11,fontWeight:500,color:C.textSub,letterSpacing:"0.05em",marginBottom:7}}>{grp.label}</div>
+                      <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
+                        {grp.ids.map(id=>{const m=gi2(id);if(!m)return null;const sel=pR.includes(id);return(
+                          <div key={id} onClick={()=>setPR(p=>p.includes(id)?p.filter(x=>x!==id):[...p,id])}
+                            style={{height:32,padding:"0 12px",borderRadius:20,fontSize:12,fontWeight:sel?500:400,cursor:"pointer",border:`1.5px solid ${sel?C.primary:C.border}`,background:sel?C.primaryLight:C.paper,color:sel?C.primary:C.text,display:"inline-flex",alignItems:"center",gap:5,userSelect:"none"}}>
+                            {sel&&<svg width="10" height="8" viewBox="0 0 12 10" fill="none"><path d="M1 5l3.5 3.5L11 1" stroke={C.primary} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>}
+                            {m.label}
+                          </div>
+                        );})}
+                      </div>
+                      {grp.note&&(
+                        <div style={{marginTop:8,fontSize:11,color:C.primary,background:C.primaryLight,borderRadius:C.rs,padding:"7px 10px",lineHeight:1.6}}>
+                          {grp.note}
+                        </div>
+                      )}
+                    </div>))}
+                  </div>
+                  <div style={{borderTop:`1px solid ${C.border}`,padding:"8px 20px",background:"#f8f9fb",flexShrink:0}}>
+                    <div style={{fontSize:11,color:C.textSub,marginBottom:5}}>선택된 항목 ({pR.length}개)</div>
+                    <div style={{display:"flex",gap:5,flexWrap:"wrap",minHeight:26}}>
+                      {pR.length===0?<span style={{fontSize:12,color:C.textMuted}}>항목을 선택하세요</span>:pR.map((id,i)=>{const m=gi2(id);return(<span key={id} style={{display:"inline-flex",alignItems:"center",gap:3,background:C.primaryLight,color:C.primary,padding:"2px 9px",borderRadius:20,fontSize:11,fontWeight:500}}>{i>0&&<span style={{color:C.warning,fontWeight:600,fontSize:10}}>AND</span>}{m?.label}<span onClick={()=>setPR(p=>p.filter(x=>x!==id))} style={{cursor:"pointer",fontWeight:700,fontSize:12,lineHeight:1,marginLeft:2}}>×</span></span>);})}
+                    </div>
+                  </div>
+                  <div style={{padding:"10px 20px",borderTop:`1px solid ${C.border}`,display:"flex",justifyContent:"flex-end",gap:8,flexShrink:0}}>
+                    <button onClick={()=>setPopup(false)} style={S.btnOutline}>취소</button>
+                    <button onClick={()=>{if(pR.length===0)return;sc(p=>({...p,conditions:[...p.conditions,{items:pR.map(id=>({id,selectValue:""})),details:{},calcMethod:"daily",operator:"none",amount:"",unit:"%",fixedAmount:"",fixedCurrency:"KRW",diffFirst:"",diffMid:"",diffLast:"",excludeN:""}]}));setPopup(false);}} style={{...S.btnPrimary,opacity:pR.length>0?1:0.4}}>확인</button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>);}
+
+        // ── 최상위 ───────────────────────────────────────────────
+        function App(){
+          const [screen, setScreen] = useState("list");
+          const [selectedReg, setSelectedReg] = useState(null);
+          const [regList, setRegList] = useState([
+            { id:1, nameKo:"2026 출장규정", nameEn:"2026 Business Trip Policy", startDate:"2026-04-01", endDate:"2026-12-31", regDate:"2026-04-02", author:AUTHOR, active:true, rows:[], history:[] },
+            { id:2, nameKo:"2025 출장규정", nameEn:"2025 Business Trip Policy", startDate:"2025-01-01", endDate:"2025-12-31", regDate:"2024-12-20", author:AUTHOR, active:false, rows:[], history:[] },
+          ]);
+
+          function handleSave(data) {
+            if(data.id && regList.some(r=>r.id===data.id)) {
+              setRegList(p=>p.map(r=>r.id===data.id?{...r,...data}:r));
+            } else {
+              setRegList(p=>[...p, { ...data, id:data.id||Date.now() }]);
+            }
+            setScreen("list");
+          }
+
+          if(screen==="list") return <ListPage regs={regList} onNew={()=>{ setSelectedReg(null); setScreen("detail"); }} onOpen={r=>{ setSelectedReg(r); setScreen("detail"); }}/>;
+          return <DetailPage reg={selectedReg} onBack={()=>setScreen("list")} onSave={handleSave}/>;
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
